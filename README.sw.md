@@ -1,6 +1,6 @@
 <p align="center"><img src="program/ikony/liber_canticorum_128.png" width="128" alt="Liber Canticorum"></p>
 
-# Liber Canticorum 0.64.6
+# Liber Canticorum 0.65.0
 *Kitabu cha nyimbo cha liturujia cha bure kwa wanamuziki, kwaya na jumuiya za Kanisa*
 
 🌐 [Polski](README.md) · [English](README.en.md) · [Français](README.fr.md) · [Español](README.es.md) · **Kiswahili**
@@ -62,7 +62,7 @@ haziondoki kwenye kompyuta. Kufuatilia uchezaji na maneno kwenye Combo sasa ni *
 
 ## Usakinishaji
 
-Fungua `LiberCanticorum_0.64.6.zip` kisha endesha:
+Fungua `LiberCanticorum_0.65.0.zip` kisha endesha:
 - Windows: `Liber Canticorum.bat` (Python kutoka python.org inahitajika, ukichagua “Add python.exe to PATH”),
 - Linux: `Liber Canticorum.desktop` au `program/start.sh` (Debian/Ubuntu huenda zikahitaji `sudo apt install python3-venv libportaudio2`),
 - macOS: `Liber Canticorum.command`.

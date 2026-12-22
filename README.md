@@ -1,6 +1,6 @@
 <p align="center"><img src="program/ikony/liber_canticorum_128.png" width="128" alt="Liber Canticorum"></p>
 
-# Liber Canticorum 0.64.6
+# Liber Canticorum 0.65.0
 *Wolny śpiewnik liturgiczny dla muzyków, chórów i wspólnot Kościoła*  
 *A free liturgical songbook for musicians, choirs and Church communities*
 
@@ -189,6 +189,22 @@ Wygląd: jasny pergamin bez ozdobników, w prawym dolnym rogu inicjał „C” z
 (Ustawienia → „Wygląd: jasny pergamin” – można wyłączyć).
 
 ## Krok po kroku: nowe funkcje
+
+**Nowość w 0.65.0 (wersja rozwojowa) – teksty w zestawie: tekst dnia do melodii i fragmenty tekstowe.**
+1. **Tekst dnia do standardowej melodii** (antyfona, psalm, aklamacja): w zakładce **Zestaw** zaznacz pieśń z melodią
+   i kliknij **📜 Teksty…** (w widoku Mszy – przycisk 📜 przy pieśni). Wpisz refren i zwrotki albo kliknij
+   **📖 Z liturgii dnia** – program weźmie psalm lub aklamację z daty występu. Okno **📜 Psalm i aklamacja z dnia**
+   samo proponuje dołączenie tekstu do melodii, która już jest w części Psalm / Alleluja.
+   - **Rzutnik:** z tekstu dnia pokazuje się tylko refren (antyfona).
+   - **PDF z nutami na występ, próbę i dla zespołu, materiały do nauki:** nuty melodii, a zaraz po nich strona z tekstem dnia.
+   - **Teksty (DOCX, TXT, HTML, śpiewnik PDF):** tekst dnia zamiast zwykłego tekstu melodii.
+   - **Pilot w telefonie:** w liście zestawu znak 📜, w widoku muzyka tekst dnia pod uwagami.
+2. **Fragmenty tekstowe:** **＋ Tekst…** dodaje za zaznaczoną pozycją tekst czytany 📖 (intencje, wprowadzenie,
+   modlitwa), uwagę dla muzyków 🎼, ogłoszenie 📢 albo tekst do nauki 🎓 (wymowa łaciny, tłumaczenie). Przy pieśni
+   można zaznaczyć **„Dołącz do pieśni”** – wtedy fragment jest notatką przy tej pieśni na ten występ.
+   - Fragmenty widać w planie występu (bez numeru), w PDF z nutami (osobna strona), w pilocie i w materiałach do nauki.
+   - Na rzutnik trafiają tylko **ogłoszenia**.
+   - Fragmenty przesuwa się i usuwa jak pieśni. Zapisują się w występie i wracają po jego otwarciu.
 
 **Od 0.64.6 – instalacja w systemie (Linux): `install.sh`.** Oprócz wersji do rozpakowania program można zainstalować
 jak zwykłą aplikację – z poleceniem `liber-canticorum`, ikoną i skrótem w menu programów. W rozpakowanym folderze:
@@ -557,7 +573,7 @@ Pole **„Słowa na dole”** włącza i wyłącza duże słowa bieżącej frazy
 Po rozpakowaniu w folderze są tylko programy do uruchamiania i ten folder `program`:
 
 ```
-LiberCanticorum_0.64.6/
+LiberCanticorum_0.65.0/
 ├── Liber Canticorum.bat       ← Windows (po 1. starcie obok pojawi się skrót z ikoną)
 ├── Liber Canticorum.desktop   ← Linux (ikona pojawi się po 1. starcie)
 ├── Liber Canticorum.command   ← macOS

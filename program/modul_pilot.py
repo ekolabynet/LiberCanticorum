@@ -748,7 +748,10 @@ li button{flex:none}
 #mpick{display:none;max-width:100%}
 @media (max-width:760px){.mlist{display:none}.mfoot .mini{width:80px}#mpick{display:block;width:100%;margin:0 0 8px;text-align:left}}
 .parth{background:none!important;border:0!important;color:var(--acc);text-transform:uppercase;font-size:13px;padding:10px 4px 2px!important}
-.nowli{outline:2px solid var(--acc)}#set li.pick{cursor:pointer}#set li.pick:active{filter:brightness(1.3)}
+.nowli{outline:2px solid var(--acc)}#set li.pick{cursor:pointer}#set li.pick:active{filter:brightness(1.3)}#set li.txt{font-style:italic;cursor:pointer;opacity:.92}
+#set li.txt small.tx,#mlist .tx small{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+#set li.txt.open small.tx,#mlist .tx.open small{display:block;-webkit-line-clamp:unset}#mlist .tx{font-style:italic;opacity:.9}
+.mday{margin:.5em 0;padding:.4em .6em;border-left:3px solid var(--acc)}.mday p{margin:.35em 0}.mday .lab{font-weight:bold;margin-right:.3em}
 .msg{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:#000d;padding:10px 16px;border-radius:20px;display:none;z-index:9}
 </style></head><body>
 <div id="pin" hidden><img src="__FAVICON__" width="72" alt=""><h2>Pilot – Liber Canticorum</h2><p>Podaj PIN widoczny w programie na komputerze:</p>
@@ -831,10 +834,13 @@ function mtr(d){let k=+(localStorage.getItem(trKey())||0);k=((k+d)%12+18)%12-6;l
 function mflat(){MU.fl=!MU.fl;localStorage.setItem('mu_fl',MU.fl?'1':'0');mDraw();}
 function mFollow(){MU.follow=true;MU.look=null;mSync(true);}
 function mProject(){const k=MU.look;if(k===null)return;MU.follow=true;MU.look=null;cmd('goto_entry',k);}
-function mList(){const el=$('mlist');const L=S.setlist||[];const N=S.set_notes||[];let h='',last='';
- L.forEach((s,i)=>{const m=/^(.*?): (.*)$/.exec(s.title)||[0,'',s.title];if(m[1]&&m[1]!==last){h+=`<div class="pt">${esc(m[1])}</div>`;last=m[1];}
-  const n=N[i]||{};const sub=[n.tonacja&&('Tonacja: '+n.tonacja),n.wykonawca,n.zwroc||n.uwagi].filter(Boolean).join(' · ');
+function txtDiv(t){return `<div class="tx" onclick="this.classList.toggle('open')">${esc(t.label)}<small>${esc(t.text).replace(/\n/g,'<br>')}</small></div>`;}
+function mList(){const el=$('mlist');const L=S.setlist||[];const N=S.set_notes||[];const T=S.set_texts||[];let h='',last='';
+ L.forEach((s,i)=>{const m=/^(.*?): (.*)$/.exec(s.title)||[0,'',s.title];T.filter(t=>t.at===i&&t.part!==m[1]).forEach(t=>h+=txtDiv(t));
+  if(m[1]&&m[1]!==last){h+=`<div class="pt">${esc(m[1])}</div>`;last=m[1];}T.filter(t=>t.at===i&&t.part===m[1]).forEach(t=>h+=txtDiv(t));
+  const n=N[i]||{};const sub=[n.dzien_tytul&&('📜 '+n.dzien_tytul),n.tonacja&&('Tonacja: '+n.tonacja),n.wykonawca,n.zwroc||n.uwagi].filter(Boolean).join(' · ');
   h+=`<div data-i="${i}" class="${i===S.set_index?'now':''} ${i===MU.look?'look':''}">${esc(m[2])}${sub?`<small>${esc(sub)}</small>`:''}</div>`;});
+ T.filter(t=>t.at>=L.length).forEach(t=>h+=txtDiv(t));
  if(!L.length)h='<div class="pt" style="text-transform:none">Zestaw jest pusty – tablet pokazuje bieżącą pieśń z rzutnika.</div>';
  const pk=$('mpick'),pkk=JSON.stringify([L,S.set_index,MU.look,MU.follow]);if(pk._k!==pkk){pk._k=pkk;
   pk.innerHTML=`<option value="-1">⟲ Jak na rzutniku${S.set_index>=0&&L[S.set_index]?': '+esc(L[S.set_index].song||L[S.set_index].title):''}</option>`+
@@ -863,7 +869,9 @@ async function mDraw(){const s=MU.song;document.documentElement.style.setPropert
  $('mback').hidden=MU.follow;$('mproj').hidden=MU.follow||MU.look===null;
  const n=(!MU.follow&&MU.look!==null?(S.set_notes||[])[MU.look]:(S.set_notes||[])[S.set_index])||{};
  const NF=[['wykonawca','Wykonawca'],['tonacja','Tonacja'],['uwagi','Uwagi'],['zwroc','Na co zwrócić uwagę']].filter(([f])=>n[f]);
- $('mnote').innerHTML=NF.length?`<div class="mnote">${NF.map(([f,l])=>`<div><b>${l}:</b> ${esc(n[f])}</div>`).join('')}</div>`:'';
+ let ex='';if(n.dzien_tytul)ex+=`<div class="mday"><b>📜 ${esc(n.dzien_tytul)}</b>${(n.dzien_bloki||[]).map(b=>`<p>${b.label?`<span class="lab">${esc(b.label)}</span>`:''}${b.lines.map(esc).join('<br>')}</p>`).join('')}</div>`;
+ (n.fragmenty||[]).forEach(f=>ex+=`<div class="mday"><b>${esc(f.label)}</b><p>${esc(f.text).replace(/\n/g,'<br>')}</p></div>`);
+ $('mnote').innerHTML=(NF.length?`<div class="mnote">${NF.map(([f,l])=>`<div><b>${l}:</b> ${esc(n[f])}</div>`).join('')}</div>`:'')+ex;
  $('mtr').hidden=true;$('msel').hidden=true;
  if(!s){$('mh').textContent='Brak pieśni';$('msub').textContent='Otwórz pieśń albo pokaz zestawu na komputerze.';$('mbody').innerHTML='';return;}
  $('mh').textContent=s.title;$('msub').textContent=[s.cat,s.src].filter(Boolean).join(' · ');
@@ -899,14 +907,19 @@ function render(){
    d.innerHTML=`<span>${i+1}${S.slides&&S.slides[i]?' · '+esc(S.slides[i].song):''}</span>`;d.onclick=()=>{cmd('goto',i);tab('t1');};g.appendChild(d);}}
  [...document.querySelectorAll('.th')].forEach((d,i)=>d.classList.toggle('sel',i===S.index));
  $('setTitle').textContent=S.set_title||'';
- const sl=$('set'),sk=JSON.stringify([S.setlist,S.set_notes,S.set_index]);if(sl._k!==sk){sl._k=sk;sl.innerHTML='';let lastPart=null;
- (S.setlist||[]).forEach((s,i)=>{if(s.part&&s.part!==lastPart){const h=document.createElement('li');h.className='parth';h.innerHTML=`<b>${esc(s.part)}</b>`;sl.appendChild(h);}lastPart=s.part;
-  const n=(S.set_notes||[])[i]||{},sub=[n.aranzacja&&('aranżacja: '+n.aranzacja),n.tonacja&&('tonacja: '+n.tonacja),n.wykonawca,n.uwagi,n.zwroc&&('⚠ '+n.zwroc)].filter(Boolean).join(' · ');
+ const sl=$('set'),sk=JSON.stringify([S.setlist,S.set_notes,S.set_index,S.set_texts]);if(sl._k!==sk){sl._k=sk;sl.innerHTML='';let lastPart=null;
+ const T=S.set_texts||[],txtLi=t=>{const li=document.createElement('li');li.className='txt';
+  li.innerHTML=`<span>${esc(t.label)}<br><small class="tx">${esc(t.text).replace(/\n/g,'<br>')}</small></span>`;li.onclick=()=>li.classList.toggle('open');sl.appendChild(li);};
+ (S.setlist||[]).forEach((s,i)=>{T.filter(t=>t.at===i&&t.part!==s.part).forEach(txtLi);
+  if(s.part&&s.part!==lastPart){const h=document.createElement('li');h.className='parth';h.innerHTML=`<b>${esc(s.part)}</b>`;sl.appendChild(h);}lastPart=s.part;
+  T.filter(t=>t.at===i&&t.part===s.part).forEach(txtLi);
+  const n=(S.set_notes||[])[i]||{},sub=[n.dzien_tytul&&('📜 '+n.dzien_tytul),...(n.fragmenty||[]).map(f=>f.label),n.aranzacja&&('aranżacja: '+n.aranzacja),n.tonacja&&('tonacja: '+n.tonacja),n.wykonawca,n.uwagi,n.zwroc&&('⚠ '+n.zwroc)].filter(Boolean).join(' · ');
   const li=document.createElement('li');if(i===S.set_index)li.className='nowli';
   li.innerHTML=`<span>${i+1}. ${esc(s.song||s.title)}${sub?`<br><small>${esc(sub)}</small>`:''}</span><span><button class="btn mu" aria-label="Widok muzyka: ${esc(s.song||s.title)}">🎼</button> <button class="btn go2" aria-label="Pokaż na rzutniku: ${esc(s.song||s.title)}">▶</button></span>`;
   li.querySelector('.go2').onclick=e=>{e.stopPropagation();cmd('goto_entry',i);tab('t1');};
   li.classList.add('pick');li.onclick=()=>{if(viewOnly())li.querySelector('.mu').click();else cmd('goto_entry',i);};
-  li.querySelector('.mu').onclick=e=>{e.stopPropagation();tab('t7');setTimeout(()=>{const d=document.querySelector(`#mlist [data-i="${i}"]`);if(d)d.click();},300);};sl.appendChild(li);});}
+  li.querySelector('.mu').onclick=e=>{e.stopPropagation();tab('t7');setTimeout(()=>{const d=document.querySelector(`#mlist [data-i="${i}"]`);if(d)d.click();},300);};sl.appendChild(li);});
+ T.filter(t=>t.at>=(S.setlist||[]).length).forEach(txtLi);}
  if(!(S.setlist||[]).length){sl.innerHTML='<li><small>Zestaw jest pusty – ułóż go w programie na komputerze.</small></li>';sl._k=null;}
  renderAtts();
  if($('t7').classList.contains('act'))mSync();

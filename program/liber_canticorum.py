@@ -63,7 +63,7 @@ from PySide6.QtWidgets import (QApplication, QCheckBox, QColorDialog, QComboBox,
 
 APP_NAME = "Liber Canticorum"
 APP_MOTTO = "wolny śpiewnik liturgiczny dla muzyków, chórów i wspólnot Kościoła"
-VERSION = "0.64.6"
+VERSION = "0.65.0"
 # Linie wydań: parzysta druga liczba (0.64, 0.66…) – wersja stabilna, tylko poprawki błędów;
 # nieparzysta (0.65, 0.67…) – wersja rozwojowa z nowymi funkcjami do wypróbowania.
 VERSION_LINE = "stabilna" if int(VERSION.split(".")[1]) % 2 == 0 else "rozwojowa"
@@ -213,6 +213,162 @@ def _diag(text):
 FREE_PART = "Utwory"                         # zestaw bez okazji (koncert, próba, nabożeństwo): jedna lista
 MASS_MULTI[FREE_PART] = True
 ORDINARY = ("Kyrie", "Gloria", "Sanctus", "Agnus Dei")
+
+# ---- teksty w zestawie (0.65.0): fragment tekstowy jako pozycja zestawu i tekst dnia do melodii pieśni
+TEXT_SID = "tekst"                           # pozycja zestawu, która nie jest pieśnią (treść – w uwagach: 'fragment')
+FRAG_TYPES = [('czytany', "Tekst czytany", "📖"), ('muzycy', "Uwaga dla muzyków", "🎼"),
+              ('ogloszenie', "Ogłoszenie na slajd", "📢"), ('nauka', "Tekst do nauki", "🎓")]
+DAY_KINDS = [('psalm', "Psalm responsoryjny"), ('aklamacja', "Aklamacja przed Ewangelią"), ('antyfona', "Antyfona"),
+             ('inny', "Tekst na ten dzień")]
+NOTE_EXTRA = ('dzien', 'fragmenty', 'fragment')   # klucze uwag zachowywane przy edycji pól wykonawca / tonacja …
+
+
+def frag_kind(fr):
+    t = (fr or {}).get('typ') or 'czytany'
+    return next((x for x in FRAG_TYPES if x[0] == t), FRAG_TYPES[0])
+
+
+def frag_title(fr):
+    """Tytuł fragmentu: wpisany albo rodzaj (np. „Tekst czytany”)."""
+    return ((fr or {}).get('tytul') or '').strip() or _ui(frag_kind(fr)[1])
+
+
+def frag_label(fr):
+    """Napis na liście zestawu: ikona rodzaju + tytuł."""
+    return f"{frag_kind(fr)[2]} {frag_title(fr)}"
+
+
+def day_kind_label(dz):
+    k = (dz or {}).get('rodzaj') or 'inny'
+    return _ui(next((lab for key, lab in DAY_KINDS if key == k), DAY_KINDS[-1][1]))
+
+
+def day_verses(dz):
+    return [v.strip() for v in re.split(r"\n\s*\n", ((dz or {}).get('zwrotki') or '').strip()) if v.strip()]
+
+
+def has_day_text(dz):
+    return bool(dz) and bool(((dz.get('refren') or '') + (dz.get('zwrotki') or '')).strip())
+
+
+def day_blocks(dz):
+    """Tekst dnia → [(etykieta, [wersy])] jak song_blocks: refren / antyfona, potem zwrotki."""
+    out = []
+    ref = [l.strip() for l in (dz.get('refren') or '').splitlines() if l.strip()]
+    if ref:
+        out.append((_ui("Refren:"), ref))
+    vs = day_verses(dz)
+    for i, v in enumerate(vs):
+        lines = [l for l in v.split("\n") if l.strip()]
+        m = re.match(r'^(\d+)\.\s*(.*)$', lines[0]) if lines else None
+        if m:
+            label, lines[0] = _ui(f"Zwrotka {m.group(1)}:"), m.group(2)
+        else:
+            label = _ui(f"Zwrotka {i + 1}:") if len(vs) > 1 else None
+        out.append((label, [l for l in lines if l.strip()]))
+    return out
+
+
+def day_heading(dz, melody=""):
+    """„Psalm responsoryjny (Ps 23) – XV niedziela zwykła · do melodii: …”."""
+    h = day_kind_label(dz)
+    if (dz.get('sigla') or '').strip():
+        h += f" ({dz['sigla'].strip()})"
+    if (dz.get('dzien') or '').strip():
+        h += f" – {dz['dzien'].strip()}"
+    if melody:
+        h += " · " + _ui_t("do melodii: {a}", a=melody)
+    return h
+
+
+def frag_blocks(fr):
+    paras = [p.strip() for p in re.split(r"\n\s*\n", (fr.get('tekst') or '').strip()) if p.strip()]
+    return [(None, [l for l in p.split("\n") if l.strip()]) for p in paras]
+
+
+def song_text_extras(song):
+    """Fragmenty dołączone do pieśni w zestawie (notatki przy pieśni na ten występ)."""
+    return [fr for fr in ((song.get('_uwagi') or {}).get('fragmenty') or []) if (fr.get('tekst') or '').strip()]
+
+
+def texts_html(song, esc=None):
+    """Strona „po nutach”: tekst dnia do melodii pieśni i fragmenty przy pieśni (albo sam fragment) – HTML."""
+    esc = esc or H.escape
+    h = []
+    fr0 = song.get('_fragment')
+    if fr0:
+        h.append(f"<h2>{esc(frag_label(fr0))}</h2>")
+        if song.get('_czesc') not in (None, FREE_PART):
+            h.append(f"<p style='color:#666'><i>{esc(song['_czesc'])}</i></p>")
+        for _, lines in frag_blocks(fr0):
+            h.append("<p>" + "<br>".join(esc(l) for l in lines) + "</p>")
+        return "".join(h)
+    dz = (song.get('_uwagi') or {}).get('dzien') or {}
+    if has_day_text(dz):
+        h.append(f"<h2>{esc(day_heading(dz))}</h2><p style='color:#666'><i>"
+                 f"{esc(_ui_t('do melodii: {a}', a=song.get('title', '')))}</i></p>")
+        for label, lines in day_blocks(dz):
+            body = "<br>".join(esc(l) for l in lines)
+            if label == _ui("Refren:"):
+                h.append(f"<p style='margin-left:18px'><b>{esc(_ui('Ref.'))}</b><br><b><i>{body}</i></b></p>")
+            else:
+                h.append(f"<p>{('<b>' + esc(label) + '</b><br>') if label else ''}{body}</p>")
+    for fr in song_text_extras(song):
+        h.append(f"<h3>{esc(frag_label(fr))}</h3>")
+        for _, lines in frag_blocks(fr):
+            h.append("<p>" + "<br>".join(esc(l) for l in lines) + "</p>")
+    return "".join(h)
+
+
+def liturgy_day_text(lit, key):
+    """Psalm ('psalm') albo aklamacja ('aklamacja') z pobranej liturgii → {'refren', 'zwrotki', 'sigla', 'dzien'}."""
+    sek = (lit or {}).get('sekcje', {})
+    s_ = sek.get(key)
+    if not s_:
+        return {}
+    r = (s_.get('refren') or '').strip()
+    lines = [l.strip() for l in (s_.get('tekst') or '').split("\n")]
+    if key == 'aklamacja':
+        r = r or next((l for l in lines if re.match(r"(?i)^(alleluja|chwała tobie|chwała i cześć)", l)),
+                      "Alleluja, alleluja, alleluja")
+        body = (s_.get('werset') or "\n".join(l for l in lines if l and l != r)).strip()
+    else:
+        strophes, cur = [], []
+        for l in lines:
+            if not l or l == r or re.match(r"(?i)^(refren|r\.)\s*:?", l):
+                if cur:
+                    strophes.append("\n".join(cur))
+                    cur = []
+                continue
+            cur.append(l)
+        if cur:
+            strophes.append("\n".join(cur))
+        body = "\n\n".join(strophes)
+    return {'rodzaj': key, 'sigla': s_.get('sigla', ''), 'refren': re.sub(r"(?i)^(refren|r\.)\s*:?\s*", "", r),
+            'zwrotki': body, 'dzien': (lit or {}).get('meta', {}).get('dzien', '')}
+
+
+def html_pdf(html, title="", font_pt=13):
+    """Krótki HTML → PDF A4 (bajty) – strona z tekstem do nut (tekst dnia, fragmenty)."""
+    from PySide6.QtGui import QPageLayout
+    from PySide6.QtCore import QBuffer, QIODevice
+    buf = QBuffer()
+    buf.open(QIODevice.WriteOnly)
+    pw = QPdfWriter(buf)
+    pw.setPageSize(QPageSize(QPageSize.A4))
+    pw.setPageMargins(QMarginsF(18, 16, 18, 16), QPageLayout.Millimeter)
+    pw.setResolution(72)
+    pw.setTitle(title)
+    pw.setCreator(f"{APP_NAME} {VERSION}")
+    doc = QTextDocument()
+    f = QFont("DejaVu Sans")
+    f.setPointSizeF(font_pt)
+    doc.setDefaultFont(f)
+    doc.setHtml(html)
+    doc.setPageSize(QSizeF(pw.width(), pw.height()))
+    doc.print_(pw)
+    buf.close()
+    return bytes(buf.data())
 NOTE_FIELDS = (("aranzacja", "Aranżacja"), ("wykonawca", "Wykonawca"), ("tonacja", "Tonacja"), ("uwagi", "Uwagi"),
                ("zwroc", "Na co zwrócić uwagę"))
 
@@ -677,13 +833,41 @@ def blank_slide(cfg, title=""):
     return Slide(items=[], cfg=cfg, W=W, H=H, title=title)
 
 
+def announcement_deck(fr, cfg_song):
+    """Ogłoszenie (fragment tekstowy „na slajd”) → slajdy bez id pieśni (pilot liczy je jak przerwę)."""
+    d, _ = build_song_deck({'title': frag_title(fr), 'refren': '', 'zwrotki_raw': fr.get('tekst', ''),
+                            'config': dict(cfg_song.get('config') or {}, numeruj=False)})
+    for sl in d:
+        sl.song_id = None
+    return d
+
+
 def build_set_deck(songs, separator=True):
+    """Slajdy zestawu. Pieśń z tekstem dnia – na rzutniku tylko refren (antyfona) z dnia;
+    fragmenty tekstowe – tylko ogłoszenia („na slajd”), także te dołączone do pieśni (przed nią)."""
     deck = []
-    for k, song in enumerate(songs):
+    first = True
+    for song in songs:
+        fr = song.get('_fragment')
+        if fr:
+            if fr.get('typ') == 'ogloszenie' and (fr.get('tekst') or '').strip():
+                if separator and not first:
+                    deck.append(blank_slide(song_cfg(song), "— przerwa —"))
+                deck += announcement_deck(fr, song)
+                first = False
+            continue
+        pre = []
+        for fr2 in song_text_extras(song):
+            if fr2.get('typ') == 'ogloszenie':
+                pre += announcement_deck(fr2, song)
+        dz = (song.get('_uwagi') or {}).get('dzien') or {}
+        if has_day_text(dz) and (dz.get('refren') or '').strip():
+            song = dict(song, refren=dz['refren'].strip(), zwrotki_raw='')
         d, _ = build_song_deck(song)
-        if separator and k > 0:
+        if separator and not first:
             deck.append(blank_slide(song_cfg(song), "— przerwa —"))
-        deck += d
+        deck += pre + d
+        first = False
     return deck
 
 
@@ -1107,7 +1291,17 @@ def _ui_t(template, **kw):
 
 
 def song_blocks(song):
-    """Pieśń → [(etykieta, [wersy])]: refren, zwrotki, przypomnienia „(Refren)”."""
+    """Pieśń → [(etykieta, [wersy])]: refren, zwrotki, przypomnienia „(Refren)”.
+    Pieśń z zestawu z tekstem dnia (antyfona, psalm, aklamacja) – tekst dnia zamiast zwykłego tekstu pieśni;
+    fragment tekstowy zestawu – jego akapity; fragmenty przy pieśni – na końcu."""
+    if song.get('_fragment'):
+        return frag_blocks(song['_fragment'])
+    dz = (song.get('_uwagi') or {}).get('dzien') or {}
+    if has_day_text(dz):
+        out = [(None, [day_heading(dz)])] + day_blocks(dz)
+        for fr in song_text_extras(song):
+            out += [(frag_label(fr) + ":", lines) for _, lines in frag_blocks(fr)]
+        return out
     out = []
     cfg = song_cfg(song)
     ref = clean_refren_text(song.get('refren', ''))
@@ -1125,6 +1319,8 @@ def song_blocks(song):
         out.append((label, [l for l in vl if l.strip()]))
         if ref_lines and cfg.get('powtarzaj_refren') and i < len(verses) - 1:
             out.append((None, [_ui("(Refren)")]))
+    for fr in song_text_extras(song):
+        out += [(frag_label(fr) + ":", lines) for _, lines in frag_blocks(fr)]
     return out
 
 
@@ -1163,7 +1359,8 @@ def export_songbook_pdf(songs, path, title="Śpiewnik", scores_fn=None, font_pt=
         meta = " · ".join(dict.fromkeys(x for x in (
             song.get('_czesc') if song.get('_czesc') not in (None, FREE_PART) else '',
             song.get('spiewnik', ''), song.get('kategoria', '')) if x))
-        h = [f"<h2>{n}. {esc(song.get('title', ''))}</h2>"]
+        fr = song.get('_fragment')
+        h = [f"<h2>{n}. {esc(frag_label(fr) if fr else song.get('title', ''))}</h2>"]
         if meta:
             h.append(f"<p style='color:#666'><i>{esc(meta)}</i></p>")
         for label, lines in song_blocks(song):
@@ -1172,13 +1369,17 @@ def export_songbook_pdf(songs, path, title="Śpiewnik", scores_fn=None, font_pt=
                 h.append(f"<p style='margin-left:18px'><b>Ref.</b><br><i>{body}</i></p>")
             else:
                 h.append(f"<p>{('<b>' + esc(label) + '</b><br>') if label else ''}{body}</p>")
-        readers = [PdfReader(io.BytesIO(render("".join(h))))]
-        for _, data in (scores_fn(song) if scores_fn else []):
+        text = PdfReader(io.BytesIO(render("".join(h))))
+        readers = []
+        for _, data in (scores_fn(song) if scores_fn and not fr else []):
             try:
                 readers.append(PdfReader(io.BytesIO(data)))
             except Exception:
                 pass
-        parts.append((f"{n}. {song.get('title', '')}", readers))
+        # tekst dnia do melodii (antyfona, psalm, aklamacja) – zaraz po nutach; zwykła pieśń – tekst przed nutami
+        after = bool(readers) and has_day_text((song.get('_uwagi') or {}).get('dzien'))
+        readers = readers + [text] if after else [text] + readers
+        parts.append((f"{n}. {frag_label(fr) if fr else song.get('title', '')}", readers))
 
     def toc(starts):
         rows = "".join(f"<tr><td>{esc(t)}</td><td align='right'>{p_}</td></tr>" for (t, _), p_ in zip(parts, starts))
@@ -1233,7 +1434,7 @@ def mass_program(entries, liturgy=None, title="Msza święta", subtitle="", lit_
         out.append(('p', None, [f"Liczba utworów: {len(entries)}. Każdy utwór zaczyna się nagłówkiem drugiego poziomu "
                                 "– klawisz H przechodzi do następnego."]))
         for k, (_, song) in enumerate(entries, 1):
-            out.append(('h', 2, f"{k}. {song.get('title', '')}"))
+            out.append(('h', 2, f"{k}. {frag_label(song['_fragment']) if song.get('_fragment') else song.get('title', '')}"))
             out += _with_audio(song)
         return out
     out.append(('p', None, ["Części Mszy są nagłówkami drugiego poziomu, pieśni i teksty liturgii – trzeciego. "
@@ -1245,7 +1446,10 @@ def mass_program(entries, liturgy=None, title="Msza święta", subtitle="", lit_
                 continue
             out.append(('h', 2, PART_LABEL.get(key, key)))
             for song in songs:
-                out.append(('h', 3, ("Pieśń: " if key not in ORDINARY else "") + song.get('title', '')))
+                if song.get('_fragment'):
+                    out.append(('h', 3, frag_label(song['_fragment'])))
+                else:
+                    out.append(('h', 3, ("Pieśń: " if key not in ORDINARY else "") + song.get('title', '')))
                 out += _with_audio(song)
         else:
             s = secs.get(key)
@@ -3335,7 +3539,25 @@ class MassPage(QWidget):
             for j in range(it.childCount()):
                 row = QHBoxLayout()
                 notes = tree.notes(part, j)
-                t = QLabel(it.child(j).text(0))
+                if it.child(j).data(0, Qt.UserRole) == TEXT_SID:      # fragment tekstowy
+                    fr = notes.get('fragment') or {}
+                    t = QLabel(frag_label(fr))
+                    t.setStyleSheet("font-style: italic;")
+                    t.setToolTip((fr.get('tekst') or '')[:800])
+                    row.addWidget(t)
+                    pv = QLabel((fr.get('tekst') or '').replace("\n", " ")[:90])
+                    pv.setStyleSheet("color: #8a7a65; font-size: 11pt; font-style: italic;")
+                    row.addWidget(pv, 1)
+                    for txt, tip, fn in (("✎", _ui("Zmień fragment tekstowy"), lambda _=False, p=part, j=j: self.edit_texts(p, j)),
+                                         ("✕", _ui("Usuń fragment z zestawu"), lambda _=False, p=part, j=j: self.remove(p, j))):
+                        b = QPushButton(txt)
+                        b.setFixedWidth(40)
+                        b.setToolTip(tip)
+                        b.clicked.connect(fn)
+                        row.addWidget(b)
+                    bl.addLayout(row)
+                    continue
+                t = QLabel(it.child(j).text(0) + ("  📜" if has_day_text(notes.get('dzien')) else ""))
                 row.addWidget(t)
                 sg = mw.db.get(it.child(j).data(0, Qt.UserRole)) or {}
                 if sg.get('spiewnik'):
@@ -3368,6 +3590,13 @@ class MassPage(QWidget):
                 nb.setToolTip("Uwagi: wykonawca, tonacja, uwagi, na co zwrócić uwagę")
                 nb.clicked.connect(lambda _=False, p=part, j=j: self.edit_notes(p, j))
                 row.addWidget(nb)
+                tb = QPushButton("📜")
+                tb.setFixedWidth(40)
+                tb.setStyleSheet("font-size: 14pt;")
+                tb.setToolTip(_ui("Teksty na ten występ: tekst dnia do tej melodii (antyfona, psalm, aklamacja) "
+                                  "i fragmenty przy pieśni"))
+                tb.clicked.connect(lambda _=False, p=part, j=j: self.edit_texts(p, j))
+                row.addWidget(tb)
                 ch = QPushButton("↺")
                 ch.setFixedWidth(40)
                 ch.setToolTip("Zmień tę pieśń na inną")
@@ -3384,9 +3613,24 @@ class MassPage(QWidget):
                     add.clicked.connect(lambda _=False, p=part: self.choose(p))
                     row.addSpacing(12)
                     row.addWidget(add)
+                if j == it.childCount() - 1:
+                    at = QPushButton(_ui("＋ Tekst"))
+                    at.setToolTip(_ui("Fragment tekstowy w tej części: tekst czytany, uwaga dla muzyków, ogłoszenie, "
+                                      "tekst do nauki – osobno albo przy tej pieśni"))
+                    at.clicked.connect(lambda _=False, p=part, j=j: self.add_text(p, j))
+                    row.addWidget(at)
                 row.addStretch(1)
                 bl.addLayout(row)
-                if notes:
+                extra = []
+                if has_day_text(notes.get('dzien')):
+                    extra.append("📜 " + day_heading(notes['dzien']))
+                extra += [frag_label(fr) for fr in notes.get('fragmenty') or []]
+                if extra:
+                    el = QLabel("   •   ".join(extra))
+                    el.setWordWrap(True)
+                    el.setStyleSheet("color: #5a6a2a; font-size: 11pt; margin-left: 14px;")
+                    bl.addWidget(el)
+                if notes_text(notes):
                     nl = QLabel(notes_text(notes, "   •   "))
                     nl.setObjectName("massNotes")
                     nl.setWordWrap(True)
@@ -3394,12 +3638,17 @@ class MassPage(QWidget):
                     nl.setStyleSheet("color: #7a5a2a; font-size: 11pt; margin-left: 14px;")
                     nl.setToolTip(notes_text(notes))
                     bl.addWidget(nl)
-            if it.childCount() == 0:
+            if it.childCount() == 0 or all(it.child(k).data(0, Qt.UserRole) == TEXT_SID for k in range(it.childCount())):
                 row = QHBoxLayout()
                 add = QPushButton("＋ Dodaj")
                 add.setToolTip("Wybierz pieśń do tej części (wyszukiwanie po tytule i słowach)")
                 add.clicked.connect(lambda _=False, p=part: self.choose(p))
                 row.addWidget(add)
+                if it.childCount() == 0:
+                    at = QPushButton(_ui("＋ Tekst"))
+                    at.setToolTip(_ui("Fragment tekstowy w tej części"))
+                    at.clicked.connect(lambda _=False, p=part: self.add_text(p, None))
+                    row.addWidget(at)
                 row.addStretch(1)
                 bl.addLayout(row)
             self.grid.addWidget(box, r, 1, Qt.AlignTop)
@@ -3530,6 +3779,19 @@ class MassPage(QWidget):
             mw.settings.setValue("wykonawcy", json.dumps(([new['wykonawca']] + used)[:30], ensure_ascii=False))
         mw.save_set()
         self.refresh()
+
+    def edit_texts(self, part, j):
+        if self.mw.edit_set_item_texts(part, j, self):
+            self.refresh()
+
+    def add_text(self, part, j):
+        """Fragment tekstowy w części part – za pozycją j (przy pieśni – do wyboru notatka przy niej)."""
+        tree = self.mw.setlist
+        song = j is not None and tree.parts[part].child(j) is not None and \
+            tree.parts[part].child(j).data(0, Qt.UserRole) != TEXT_SID
+        if self.mw.add_text_fragment(part, None if j is None else j + 1, song_target=(part, j) if song else None,
+                                     parent=self):
+            self.refresh()
 
     def remove(self, part, j):
         it = self.mw.setlist.parts[part]
@@ -4267,7 +4529,7 @@ class ComboPage(QWidget):
                     idx = k
                     break
         if idx < 0:
-            entries = self.mw.set_entries()
+            entries = self.mw.set_items()                # z fragmentami – numer pozycji w części jak w drzewie
             kk = next((n for n, (_, x) in enumerate(entries) if x == self.sid), None)
             notes = {}
             if kk is not None:
@@ -4545,7 +4807,7 @@ class RehearsalPage(QWidget):
         self.update_notes()
 
     def _set_notes(self):
-        entries = self.mw.set_entries()
+        entries = self.mw.set_items()
         k = next((i for i, (_, sid) in enumerate(entries) if sid == self.sid), None)
         if k is None:
             return {}
@@ -4568,7 +4830,7 @@ class RehearsalPage(QWidget):
         """Pola uwag: pieśń z zestawu (pierwsze wystąpienie) albo informacja, że jej tam nie ma."""
         if not self.sid:
             return
-        entries = self.mw.set_entries()
+        entries = self.mw.set_items()
         k = next((i for i, (_, sid) in enumerate(entries) if sid == self.sid), None)
         if k is None:
             self.notes_form.set_target(None, self.sid)
@@ -4583,7 +4845,7 @@ class RehearsalPage(QWidget):
         self.notes_info.hide()
         self.b_add_set.hide()
         self.notes_form.set_target((part, j), self.sid)
-        self.notes_form.head.setText(_ui_t("Pieśń nr {n} w zestawie", n=k + 1) +
+        self.notes_form.head.setText(_ui_t("Pieśń nr {n} w zestawie", n=sum(1 for _, x in entries[:k] if x != TEXT_SID) + 1) +
                                      (f" – {_ui(part)}" if part != FREE_PART else ""))
 
     def _add_to_set(self):
@@ -5122,7 +5384,7 @@ class EventsPage(QWidget):
     def new_event(self, msza=False):
         mw = self.mw
         d = self.cal.selectedDate()
-        if mw.set_entries() and QMessageBox.question(self, APP_NAME, _ui("Zacząć nowy występ? Bieżący zestaw zostaje w bazie, "
+        if mw.set_items() and QMessageBox.question(self, APP_NAME, _ui("Zacząć nowy występ? Bieżący zestaw zostaje w bazie, "
                                                                         "jeśli był zapisany.")) != QMessageBox.Yes:
             return
         mw.current_set_id = None
@@ -5311,6 +5573,10 @@ class SetPage(QWidget):
                              ("▼ Niżej", lambda: self.move(1), "Przesuń zaznaczoną pieśń niżej (Ctrl+↓)"),
                              ("↺ Zmień…", self.replace, "Zamień zaznaczoną pieśń na inną"),
                              ("📝 Uwagi…", self.notes, "Wykonawca, tonacja, uwagi, na co zwrócić uwagę"),
+                             ("📜 Teksty…", self.texts, "Tekst dnia do melodii zaznaczonej pieśni (antyfona, psalm, "
+                              "aklamacja) i fragmenty przy pieśni; przy fragmencie tekstowym – jego treść"),
+                             ("＋ Tekst…", self.add_text, "Fragment tekstowy za zaznaczoną pozycją: tekst czytany, uwaga "
+                              "dla muzyków, ogłoszenie na slajd, tekst do nauki"),
                              ("✕ Usuń", self.remove, "Usuń zaznaczoną pieśń z zestawu (pieśń zostaje w bazie)")):
             b = QPushButton(txt)
             b.setToolTip(tip)
@@ -5433,8 +5699,27 @@ class SetPage(QWidget):
 
     def _fill_row(self, it, k, part, sid, title, notes):
         mw = self.mw
-        sg = mw.db.get(sid) or {}
         notes = notes or {}
+        it.setData(0, Qt.UserRole + 5, k)                 # numer pozycji – kolejność po przeciągnięciu
+        if sid == TEXT_SID:                               # fragment tekstowy
+            fr = notes.get('fragment') or {}
+            txt = (fr.get('tekst') or '').replace("\n", " ")
+            for c, v in enumerate(["·", part, frag_label(fr), "", "", "", "", txt[:160] + ("…" if len(txt) > 160 else "")]):
+                it.setText(c, v)
+            it.setData(0, Qt.UserRole, sid)
+            f = it.font(SetTable.C_TITLE)
+            f.setItalic(True)
+            for c in range(SetTable.C_NOTES + 1):
+                it.setFont(c, f)
+                it.setForeground(c, self.palette().placeholderText().color() if c != SetTable.C_TITLE else
+                                 self.palette().text().color())
+            it.setToolTip(SetTable.C_TITLE, (fr.get('tekst') or '')[:800])
+            it.setToolTip(SetTable.C_NOTES, (fr.get('tekst') or '')[:800])
+            return
+        sg = mw.db.get(sid) or {}
+        if has_day_text(notes.get('dzien')) or notes.get('fragmenty'):
+            title = title + "  📜" if has_day_text(notes.get('dzien')) else title
+            title = title + "".join("  " + frag_kind(fr)[2] for fr in notes.get('fragmenty') or [])
         arr = notes.get('aranzacja') or ""
         if not arr and sid:
             pref = preferred_arrangement(sg)
@@ -5447,7 +5732,10 @@ class SetPage(QWidget):
                 auto = ""
             key = f"({auto})" if auto else ""
         rem = " · ".join(x for x in (notes.get('uwagi', ''), notes.get('zwroc', '')) if x).replace("\n", " ")
-        vals = [f"{k + 1}.", part, title, sg.get('spiewnik') or "", arr, key, notes.get('wykonawca', ''), rem]
+        if has_day_text(notes.get('dzien')):
+            rem = " · ".join(x for x in ("📜 " + day_heading(notes['dzien']), rem) if x)
+        n_song = sum(1 for e in self._items()[:k] if e[1] != TEXT_SID) + 1
+        vals = [f"{n_song}.", part, title, sg.get('spiewnik') or "", arr, key, notes.get('wykonawca', ''), rem]
         for c, v in enumerate(vals):
             it.setText(c, v)
         it.setData(0, Qt.UserRole, sid)
@@ -5455,8 +5743,14 @@ class SetPage(QWidget):
             if it.text(c).startswith("("):
                 it.setForeground(c, self.palette().placeholderText().color())
                 it.setToolTip(c, _ui("w nawiasie – z nut / preferowana aranżacja (nie wpisane w zestawie)"))
-        it.setToolTip(SetTable.C_TITLE, notes_text(notes) if notes else "")
-        it.setToolTip(SetTable.C_NOTES, notes_text(notes) if notes else "")
+        tip = notes_text(notes) if notes else ""
+        if has_day_text(notes.get('dzien')):
+            tip = "\n".join(x for x in (tip, "📜 " + day_heading(notes['dzien']),
+                                         (notes['dzien'].get('refren') or '')) if x)
+        for fr in notes.get('fragmenty') or []:
+            tip = "\n".join(x for x in (tip, frag_label(fr)) if x)
+        it.setToolTip(SetTable.C_TITLE, tip)
+        it.setToolTip(SetTable.C_NOTES, tip)
         it.setToolTip(SetTable.C_PART, _ui("Dwuklik – zmień część Mszy (z listy albo własna)"))
 
     def _row(self):
@@ -5475,6 +5769,11 @@ class SetPage(QWidget):
             self.form.head.setText(_ui("Uwagi – zaznacz pieśń w zestawie"))
             return
         target, sid = self._target(r)
+        if sid == TEXT_SID:                               # fragment tekstowy – bez pól wykonawcy i tonacji
+            self.part.setEnabled(self.mw.set_kind() == 'msza')
+            self.form.set_target(None)
+            self.form.head.setText(_ui("Fragment tekstowy – „📜 Teksty…” albo dwuklik, żeby zmienić treść"))
+            return
         self.part.setEnabled(True)
         self.part.blockSignals(True)
         self.part.clear()
@@ -5611,14 +5910,15 @@ class SetPage(QWidget):
         if self.mw.set_kind() == 'msza':
             self.refresh()
             return
-        by_sid = {}
-        for e in self._items():
-            by_sid.setdefault(e[1], []).append(e)
+        items = self._items()
         order = []
-        for i in range(self.lst.count()):
-            sid = self.lst.row_item(i).data(0, Qt.UserRole)
-            if sid in by_sid and by_sid[sid]:
-                order.append(by_sid[sid].pop(0))
+        for i in range(self.lst.count()):                 # numer pozycji zapisany w wierszu (UserRole + 5)
+            k = self.lst.row_item(i).data(0, Qt.UserRole + 5)
+            if isinstance(k, int) and 0 <= k < len(items):
+                order.append(items[k])
+        if len(order) != len(items):
+            self.refresh()
+            return
         self._rebuild(order, self.lst.currentRow())
 
     def remove(self):
@@ -5633,6 +5933,9 @@ class SetPage(QWidget):
         r = self._row()
         if r is None:
             return
+        if self._items()[r][1] == TEXT_SID:
+            self.texts()
+            return
         ids = self._pick("Zamień na inną pieśń", multi=False)
         sg = self.mw.db.get(ids[0]) if ids else None
         if not sg:
@@ -5642,9 +5945,38 @@ class SetPage(QWidget):
         items[r] = (part, sg['id'], sg['title'], notes)
         self._rebuild(items, r)
 
+    def texts(self):
+        """Tekst dnia i fragmenty przy zaznaczonej pieśni albo treść zaznaczonego fragmentu."""
+        r = self._row()
+        if r is None:
+            QMessageBox.information(self, APP_NAME, _ui("Zaznacz pozycję w zestawie."))
+            return
+        (part, j), _ = self._target(r)
+        if self.mw.edit_set_item_texts(part, j, self):
+            self.refresh(r)
+
+    def add_text(self):
+        """Fragment tekstowy za zaznaczoną pozycją (albo na końcu zestawu); przy pieśni – do wyboru notatka przy niej."""
+        r = self._row()
+        mw = self.mw
+        n_before = len(self._items())
+        if r is None:
+            part = FREE_PART if mw.set_kind() != 'msza' else "Przed mszą"
+            ok = mw.add_text_fragment(part, None, parent=self)
+            sel = len(self._items()) - 1
+        else:
+            (part, j), sid = self._target(r)
+            ok = mw.add_text_fragment(part, j + 1, song_target=(part, j) if sid != TEXT_SID else None, parent=self)
+            sel = r + 1 if len(self._items()) > n_before else r     # osobna pozycja – zaznacz ją
+        if ok:
+            self.refresh(sel)
+
     def notes(self):
         r = self._row()
         if r is None:
+            return
+        if self._items()[r][1] == TEXT_SID:
+            self.texts()
             return
         part = self._items()[r][0]
         j = sum(1 for e in self._items()[:r] if e[0] == part)
@@ -5655,15 +5987,23 @@ class SetPage(QWidget):
         if it is None or (col == SetTable.C_PART and self.mw.set_kind() == 'msza'):
             return                                  # dwuklik w kolumnie „Część Mszy” – edycja części
         sid = it.data(0, Qt.UserRole)
-        if sid:
+        if sid == TEXT_SID:
+            self.texts()
+        elif sid:
             self.mw._go_slides(sid)
 
     def _menu(self, pos):
         if self._row() is None:
             return
         m = QMenu(self)
-        m.addAction("🖥 Slajdy tej pieśni", lambda: self._open(self.lst.currentItem()))
-        m.addAction("✎ Edytuj pieśń", lambda: self.mw._go_edit(self.lst.currentItem().data(0, Qt.UserRole)))
+        is_text = self._items()[self._row()][1] == TEXT_SID
+        if is_text:
+            m.addAction(_ui("✎ Zmień fragment tekstowy…"), self.texts)
+        else:
+            m.addAction("🖥 Slajdy tej pieśni", lambda: self._open(self.lst.currentItem()))
+            m.addAction("✎ Edytuj pieśń", lambda: self.mw._go_edit(self.lst.currentItem().data(0, Qt.UserRole)))
+            m.addAction(_ui("📜 Teksty na ten występ…"), self.texts)
+        m.addAction(_ui("＋ Fragment tekstowy za tą pozycją…"), self.add_text)
         if self.mw.set_kind() == 'msza':
             pm = m.addMenu("⛪ Część Mszy")
             r = self._row()
@@ -5689,9 +6029,9 @@ class SetPage(QWidget):
 
     def new(self):
         mw = self.mw
-        before = mw.set_entries()
+        before = mw.set_items()
         mw.new_set()
-        if before and mw.set_entries():             # „Nie” w pytaniu o nowy zestaw
+        if before and mw.set_items():             # „Nie” w pytaniu o nowy zestaw
             return
         if mw.set_kind() != 'inny':                 # nowy zestaw z tej zakładki – zwykły ciąg pieśni
             mw.m_kind.setCurrentIndex(max(0, mw.m_kind.findData('inny')))
@@ -5744,7 +6084,10 @@ class MassSetTree(QTreeWidget):
         self.clear()
         self._build()
         for part, sid, title, notes in old:
-            target = FREE_PART if kind != 'msza' else (getattr(self, 'guess', lambda s: None)(sid) or "Przed mszą")
+            if sid == TEXT_SID:
+                target = FREE_PART if kind != 'msza' else (part if part in self.parts else "Przed mszą")
+            else:
+                target = FREE_PART if kind != 'msza' else (getattr(self, 'guess', lambda s: None)(sid) or "Przed mszą")
             self.add_song(target, sid, title, notes)
 
     def _dump(self):
@@ -5757,15 +6100,36 @@ class MassSetTree(QTreeWidget):
         return dict(it.data(0, Qt.UserRole + 2) or {})
 
     def set_notes(self, part, j, notes):
+        """Uwagi pozycji j części. Tekst dnia, fragmenty przy pieśni i treść fragmentu (NOTE_EXTRA) zostają,
+        gdy notes ich nie podaje – okna wykonawcy / tonacji ich nie znają; usuwa je dopiero pusta wartość."""
         it = self.parts[part].child(j)
-        notes = {k: v for k, v in (notes or {}).items() if v}
+        old = dict(it.data(0, Qt.UserRole + 2) or {})
+        notes = dict(notes or {})
+        for k in NOTE_EXTRA:
+            if k not in notes and old.get(k):
+                notes[k] = old[k]
+        notes = {k: v for k, v in notes.items() if v}
         it.setData(0, Qt.UserRole + 2, notes or None)
-        it.setToolTip(0, notes_text(notes))
+        tip = notes_text(notes)
+        if has_day_text(notes.get('dzien')):
+            tip = (tip + "\n" if tip else "") + "📜 " + day_heading(notes['dzien'])
+        for fr in notes.get('fragmenty') or []:
+            tip = (tip + "\n" if tip else "") + frag_label(fr)
+        if it.data(0, Qt.UserRole) == TEXT_SID:
+            fr = notes.get('fragment') or {}
+            it.setText(0, frag_label(fr))
+            tip = (fr.get('tekst') or '')[:600]
+        it.setToolTip(0, tip)
 
-    def all_notes(self):
-        """{część: [uwagi…]} – równolegle do listy pieśni części."""
-        return {name: [dict(it.child(j).data(0, Qt.UserRole + 2) or {}) for j in range(it.childCount())]
-                for name, it in self.parts.items() if it.childCount()}
+    def all_notes(self, with_text=False):
+        """{część: [uwagi…]} – równolegle do listy pieśni części (with_text – także fragmentów tekstowych)."""
+        out = {}
+        for name, it in self.parts.items():
+            kids = [it.child(j) for j in range(it.childCount())]
+            kids = [k for k in kids if with_text or k.data(0, Qt.UserRole) != TEXT_SID]
+            if kids:
+                out[name] = [dict(k.data(0, Qt.UserRole + 2) or {}) for k in kids]
+        return out
 
     def _title(self, part, j):
         return self.parts[part].child(j).text(0)
@@ -5826,11 +6190,17 @@ class MassSetTree(QTreeWidget):
             self.addTopLevelItem(it)
             self.parts[part] = it
         p = self.parts[part]
-        if not MASS_MULTI[part]:
-            p.takeChildren()
+        if not MASS_MULTI[part] and sid != TEXT_SID:      # część z jedną pieśnią – fragmenty tekstowe zostają
+            for k in reversed(range(p.childCount())):
+                if p.child(k).data(0, Qt.UserRole) != TEXT_SID:
+                    p.removeChild(p.child(k))
         ch = QTreeWidgetItem([title])
         ch.setData(0, Qt.UserRole, sid)
         ch.setFlags(Qt.ItemIsEnabled | Qt.ItemIsSelectable | Qt.ItemIsDragEnabled)
+        if sid == TEXT_SID:
+            f = ch.font(0)
+            f.setItalic(True)
+            ch.setFont(0, f)
         p.addChild(ch)
         if notes:
             self.set_notes(part, p.childCount() - 1, notes)
@@ -5844,13 +6214,26 @@ class MassSetTree(QTreeWidget):
                 it.parent().removeChild(it)
         self._update_labels()
 
-    def entries(self):
+    def entries(self, with_text=False):
+        """[(część, id pieśni)] w kolejności zestawu; with_text – także fragmenty tekstowe (id = TEXT_SID)."""
         return [(name, it.child(j).data(0, Qt.UserRole))
-                for name, it in self.parts.items() for j in range(it.childCount())]
+                for name, it in self.parts.items() for j in range(it.childCount())
+                if with_text or it.child(j).data(0, Qt.UserRole) != TEXT_SID]
+
+    def insert_text(self, part, index, fragment):
+        """Fragment tekstowy w części part na pozycji index (None – na końcu)."""
+        ch = self.add_song(part, TEXT_SID, frag_label(fragment), {'fragment': fragment})
+        p = self.parts[part]
+        if index is not None and 0 <= index < p.childCount() - 1:
+            p.removeChild(ch)
+            p.insertChild(index, ch)
+            self.set_notes(part, index, {'fragment': fragment})
+        self._update_labels()
+        return ch
 
     def _update_labels(self):
         for name, it in self.parts.items():
-            n = it.childCount()
+            n = sum(1 for j in range(it.childCount()) if it.child(j).data(0, Qt.UserRole) != TEXT_SID)
             label = {"Psalm": "Psalm – melodia i tekst", "Alleluja": "Alleluja – melodia i tekst"}.get(name, name)
             it.setText(0, label if n == 0 or not MASS_MULTI[name] else f"{label}  ({n})")
             it.setForeground(0, QColor(170, 40, 40) if name in ORDINARY else
@@ -5861,8 +6244,10 @@ class MassSetTree(QTreeWidget):
         part = (target.parent() or target) if target is not None else None
         before = set(map(id, (part.child(j) for j in range(part.childCount())))) if part else set()
         super().dropEvent(e)
-        if part is not None and not MASS_MULTI[part.data(0, Qt.UserRole + 1)] and part.childCount() > 1:
-            kids = [part.child(j) for j in range(part.childCount())]
+        songs_in = [part.child(j) for j in range(part.childCount())] if part is not None else []
+        songs_in = [k for k in songs_in if k.data(0, Qt.UserRole) != TEXT_SID]
+        if part is not None and not MASS_MULTI[part.data(0, Qt.UserRole + 1)] and len(songs_in) > 1:
+            kids = songs_in
             new = [k for k in kids if id(k) not in before] or kids[-1:]
             for k in kids:
                 if k is not new[0]:
@@ -6021,7 +6406,7 @@ class MainWindow(QMainWindow):
         self._pilot_ver = None
         self.pilot_timer = QTimer(self, interval=300, timeout=self.pilot_publish)
         self._thumb_job = None                      # miniatury dla pilota rysowane po kilka, bez zatrzymywania pokazu
-        self._pilot_set_cache = (None, None, None)  # dane zestawu dla pilota (liczone tylko po zmianie zestawu)
+        self._pilot_set_cache = (None, None, None, None)  # dane zestawu dla pilota (liczone tylko po zmianie zestawu)
         self._pilot_song_cache = (0, None, [])      # bieżąca pieśń dla pilota (do zmiany pieśni)
         self.combo_timer = QTimer(self, singleShot=True, interval=250, timeout=self._combo_sync)
         self.thumb_timer = QTimer(self, interval=10, timeout=self._pilot_thumb_step)
@@ -8585,15 +8970,19 @@ class MainWindow(QMainWindow):
         self.save_set()
 
     def set_entries(self):
-        """[(część, id pieśni)] w kolejności Mszy."""
+        """[(część, id pieśni)] w kolejności Mszy – same pieśni (bez fragmentów tekstowych)."""
         return self.setlist.entries()
+
+    def set_items(self):
+        """[(część, id pieśni albo TEXT_SID)] – pieśni i fragmenty tekstowe w kolejności zestawu."""
+        return self.setlist.entries(with_text=True)
 
     def set_ids(self):
         return [sid for _, sid in self.set_entries()]
 
     def _set_parts(self):
         data = {}
-        for part, sid in self.set_entries():
+        for part, sid in self.set_items():
             data.setdefault(part, []).append(sid)
         return data
 
@@ -8743,7 +9132,7 @@ class MainWindow(QMainWindow):
                 self._autostore = QTimer(self, singleShot=True, interval=1500, timeout=self._store_quiet)
             self._autostore.start()
         self.settings.setValue("setlist_msza", json.dumps(self._set_parts(), ensure_ascii=False))
-        self.settings.setValue("setlist_uwagi", json.dumps(self.setlist.all_notes(), ensure_ascii=False))
+        self.settings.setValue("setlist_uwagi", json.dumps(self.setlist.all_notes(True), ensure_ascii=False))
         self.settings.setValue("setlist", json.dumps(self.set_ids()))
         self.settings.setValue("setlist_msza_motyw", self.mass_combo.currentData() or "")
         self.settings.setValue("setlist_meta", json.dumps(dict(self.mass_meta(), zid=getattr(self, 'current_set_id', None)),
@@ -8812,7 +9201,7 @@ class MainWindow(QMainWindow):
             name = "♪ " + name
         zid = getattr(self, 'current_set_id', None)
         self.current_set_id = self.db.save_set(zid, name, meta['data'], {'meta': meta, 'czesci': self._set_parts(),
-                                                                         'uwagi': self.setlist.all_notes()})
+                                                                         'uwagi': self.setlist.all_notes(True)})
         self.refresh_set_combo()
         self.save_set()
         self.statusBar().showMessage(f"Zapisano zestaw: {name}", 5000)
@@ -8825,13 +9214,13 @@ class MainWindow(QMainWindow):
         name = self.mass_title().replace("Msza święta – ", "")
         if meta['rodzaj'] != 'msza':
             name = "♪ " + name
-        self.db.save_set(zid, name, meta['data'], {'meta': meta, 'czesci': self._set_parts(), 'uwagi': self.setlist.all_notes()})
+        self.db.save_set(zid, name, meta['data'], {'meta': meta, 'czesci': self._set_parts(), 'uwagi': self.setlist.all_notes(True)})
         i = self.set_combo.findData(zid)
         if i >= 0 and self.set_combo.itemText(i) != name:
             self.refresh_set_combo()
 
     def new_set(self):
-        if self.set_entries() and QMessageBox.question(self, APP_NAME, "Zacząć nowy, pusty zestaw?\n"
+        if self.set_items() and QMessageBox.question(self, APP_NAME, "Zacząć nowy, pusty zestaw?\n"
                                                        "(Bieżący zostaje w bazie, jeśli był zapisany 💾.)") != QMessageBox.Yes:
             return
         self.current_set_id = None
@@ -8876,9 +9265,14 @@ class MainWindow(QMainWindow):
         for part in names + [p for p in data if p not in names]:
             nl = notes.get(part) or []
             for j, sid in enumerate(data.get(part, [])):
+                nj = nl[j] if j < len(nl) else None
+                if sid == TEXT_SID:                       # fragment tekstowy
+                    if nj and nj.get('fragment'):
+                        self.setlist.add_song(part, TEXT_SID, frag_label(nj['fragment']), nj)
+                    continue
                 song = self.db.get(sid)
                 if song:
-                    self.setlist.add_song(part, sid, song['title'], nl[j] if j < len(nl) else None)
+                    self.setlist.add_song(part, sid, song['title'], nj)
 
     def restore_set(self):
         self.setlist.reset_parts()
@@ -9372,7 +9766,7 @@ class MainWindow(QMainWindow):
         if single:
             entries, lit = [(None, single)], None
         else:
-            entries = [(s['_czesc'], s) for s in self.set_songs()]
+            entries = [(s['_czesc'], s) for s in self.set_songs(with_text=True)]
             lit = self.db.get_liturgy(self.mass_meta()['data']) if self.set_kind() == 'msza' else None
         if not entries and not lit:
             QMessageBox.information(self, APP_NAME, "Zestaw jest pusty.")
@@ -9460,7 +9854,7 @@ class MainWindow(QMainWindow):
             rw.addWidget(cb)
         rw.addStretch(1)
         al.addRow("Warianty:", rw)
-        p_names, p_fb = self._voice_opts_rows(al, val, lambda: [s_ for _, s_ in entries],
+        p_names, p_fb = self._voice_opts_rows(al, val, lambda: [s_ for _, s_ in entries if s_.get('id')],
                                               lambda: "".join(r for r, cb in vcb.items() if cb.isChecked()), "a_")
         rt = QHBoxLayout()
         t_norm = QCheckBox("tempo z nut")
@@ -9601,7 +9995,7 @@ class MainWindow(QMainWindow):
             k += 1
         os.makedirs(out)
         errors, written = [], []
-        if not single and any(s_.get('_uwagi') for _, s_ in entries):
+        if not single and any(s_.get('_uwagi') or s_.get('_fragment') for _, s_ in entries):
             try:
                 pth = os.path.join(out, "00 Plan występu.html")
                 with open(pth, "w", encoding="utf-8") as f:
@@ -9609,7 +10003,8 @@ class MainWindow(QMainWindow):
                 written.append(pth)
             except Exception as e:
                 errors.append(f"plan: {e}")
-        labels = [f"{n + 1:02d} " + (f"{part} – " if part and part != FREE_PART else "") + song.get('title', '')
+        labels = [f"{n + 1:02d} " + (f"{part} – " if part and part != FREE_PART else "") +
+                  (frag_title(song['_fragment']) if song.get('_fragment') else song.get('title', ''))
                   for n, (part, song) in enumerate(entries)] if len(entries) > 1 else [entries[0][1].get('title', '')]
         from PySide6.QtWidgets import QProgressDialog
         pd = QProgressDialog("Przygotowuję materiały…", "Przerwij", 0, 100 * (len(entries) + 2), self)
@@ -9635,6 +10030,14 @@ class MainWindow(QMainWindow):
                         os.makedirs(os.path.dirname(path), exist_ok=True)
                         with open(path, 'wb') as f:
                             f.write(data)
+                        written.append(path)
+                        all_pdfs.append(path)
+                    extra = texts_html(song)              # tekst dnia do melodii / fragment – zaraz po nutach
+                    if extra:
+                        path = os.path.join(out, "nuty", f"{modul_audio._safe(label)} – tekst.pdf")
+                        os.makedirs(os.path.dirname(path), exist_ok=True)
+                        with open(path, 'wb') as f:
+                            f.write(html_pdf(extra, song.get('title', ''), 18 if acc.isChecked() else 13))
                         written.append(path)
                         all_pdfs.append(path)
                 if rec.isChecked() and song.get('id'):
@@ -9737,7 +10140,7 @@ class MainWindow(QMainWindow):
                 pth = os.path.join(out, f"{base} – śpiewnik na telefon.html")
                 with open(pth, "w", encoding="utf-8") as f:
                     f.write(self.build_songbook('set', extras.get('book_scores', True), book_title,
-                                                songs=book_songs))
+                                                songs=[s_ for s_ in book_songs if s_.get('id')]))
                 written.append(pth)
             except Exception as e:
                 errors.append(f"śpiewnik HTML: {e}")
@@ -9755,15 +10158,15 @@ class MainWindow(QMainWindow):
         import zipfile
         import modul_audio
         import modul_paczka as pk
-        songs = self.set_songs()
-        if not songs:
+        songs = self.set_songs(with_text=True)            # z fragmentami tekstowymi (plan, nuty, slajdy)
+        if not any(s_.get('id') for s_ in songs):
             QMessageBox.information(self, APP_NAME, "Zestaw jest pusty.")
             return
         st = self.settings
         dlg = QDialog(self)
         dlg.setWindowTitle("Paczka dla zespołu")
         lay = QVBoxLayout(dlg)
-        lab = QLabel(f"<b>{H.escape(self.mass_title())}</b> – {len(songs)} pieśni.<br>Jeden plik ZIP do wysłania "
+        lab = QLabel(f"<b>{H.escape(self.mass_title())}</b> – {sum(1 for s_ in songs if s_.get('id'))} pieśni.<br>Jeden plik ZIP do wysłania "
                      "zespołowi (e-mail, komunikator, dysk). Zawsze jest w nim <b>plan występu</b> (tonacje – też "
                      "z nut i z transpozycji w „Próbie” – wykonawcy, uwagi).")
         lab.setWordWrap(True)
@@ -9814,7 +10217,7 @@ class MainWindow(QMainWindow):
             QApplication.processEvents()
             return not pd.wasCanceled()
         labels = [f"{n + 1:02d} " + (f"{s_['_czesc']} – " if s_.get('_czesc') and s_['_czesc'] != FREE_PART else "")
-                  + s_.get('title', '') for n, s_ in enumerate(songs)]
+                  + (frag_title(s_['_fragment']) if s_.get('_fragment') else s_.get('title', '')) for n, s_ in enumerate(songs)]
         labels = [modul_audio._safe(x)[:100] for x in labels]
         arrs = self.set_arrangements(songs) if on.get('only_arr') else {}
         tmp = path + ".part"
@@ -9836,7 +10239,7 @@ class MainWindow(QMainWindow):
                     tick("Śpiewnik na telefon…")
                     try:
                         put(f"{base} – śpiewnik na telefon.html",
-                            self.build_songbook('set', True, base, songs=songs).encode('utf-8'))
+                            self.build_songbook('set', True, base, songs=[s_ for s_ in songs if s_.get('id')]).encode('utf-8'))
                     except Exception as e:
                         errors.append(f"śpiewnik: {e}")
                 pdfs = []
@@ -9850,6 +10253,11 @@ class MainWindow(QMainWindow):
                             for j, (name, data) in enumerate(sc):
                                 put(f"nuty/{label} – nuty" + (f" {j + 1}" if j else "") + ".pdf", data)
                                 pdfs.append(data)
+                            extra = texts_html(s_)            # tekst dnia / fragment – zaraz po nutach
+                            if extra:
+                                tp = html_pdf(extra, s_.get('title', ''), 14 if on.get('plan_big') else 13)
+                                put(f"nuty/{label} – tekst.pdf", tp)
+                                pdfs.append(tp)
                         except Exception as e:
                             errors.append(f"nuty {s_.get('title', '')}: {e}")
                     if on['orig'] and s_.get('id'):
@@ -9936,6 +10344,20 @@ class MainWindow(QMainWindow):
         b_get = QPushButton("🌐 Pobierz teksty z dnia z internetu")
         lay.addWidget(b_get)
         f = {}
+        tree = self.setlist
+
+        def melody_in(part, base):
+            """Melodia (pieśń z nutami, nie tekst „z dnia”) w części zestawu → (numer w części, tytuł) albo None."""
+            if self.set_kind() != 'msza' or part not in tree.parts:
+                return None
+            it_ = tree.parts[part]
+            for k_ in range(it_.childCount()):
+                sid_ = it_.child(k_).data(0, Qt.UserRole)
+                sg_ = self.db.get(sid_) if sid_ != TEXT_SID else None
+                if sg_ and not sg_['title'].startswith(base) and 'z dnia' not in (sg_.get('tagi') or ''):
+                    return k_, sg_['title']
+            return None
+        attach = {}
         for key, title in (('psalm', "Psalm responsoryjny"), ('aklamacja', "Aklamacja przed Ewangelią")):
             gb = QGroupBox(title)
             gb.setCheckable(True)
@@ -9951,6 +10373,15 @@ class MainWindow(QMainWindow):
             fl.addRow("Sigla:", sig)
             fl.addRow("Refren:", ref)
             fl.addRow("Zwrotki:" if key == 'psalm' else "Werset:", body)
+            mel = melody_in("Psalm" if key == 'psalm' else "Alleluja",
+                            "Psalm responsoryjny" if key == 'psalm' else "Aklamacja")
+            if mel:                                      # melodia już w zestawie – tekst dnia dołącza się do niej
+                cb = QCheckBox(_ui_t("Dołącz do melodii z zestawu: {a}", a=mel[1]))
+                cb.setChecked(True)
+                cb.setToolTip(_ui("Nuty melodii, a zaraz po nich ten tekst – w PDF na występ i w materiałach do "
+                                  "nauki; na rzutniku – tylko refren. Bez zaznaczenia – osobna pieśń z tekstem."))
+                fl.addRow(cb)
+                attach[key] = (cb, mel[0])
             lay.addWidget(gb)
             f[key] = (gb, sig, ref, body)
 
@@ -10010,6 +10441,15 @@ class MainWindow(QMainWindow):
         for key, part, base in (('psalm', "Psalm", "Psalm responsoryjny"), ('aklamacja', "Alleluja", "Aklamacja")):
             gb, sig, ref, body = f[key]
             if not gb.isChecked() or not (ref.text().strip() or body.toPlainText().strip()):
+                continue
+            if key in attach and attach[key][0].isChecked():      # tekst dnia do melodii z zestawu
+                part_ = "Psalm" if key == 'psalm' else "Alleluja"
+                j_ = attach[key][1]
+                n_ = tree.notes(part_, j_)
+                tree.set_notes(part_, j_, dict(n_, dzien={
+                    'rodzaj': key, 'sigla': sig.text().strip(), 'dzien': day if day != d.strftime("%d.%m.%Y") else "",
+                    'refren': ref.text().strip(), 'zwrotki': body.toPlainText().strip()}))
+                added.append(f"{base} → {tree.parts[part_].child(j_).text(0)}")
                 continue
             title = f"{base} – {day}" + (f" ({sig.text().strip()})" if sig.text().strip() else "")
             verses = [v.strip() for v in re.split(r"\n\s*\n", body.toPlainText().strip()) if v.strip()]
@@ -10142,13 +10582,229 @@ class MainWindow(QMainWindow):
         dlg.exec()
         self.refresh_media() if self.song and self.song.get('id') else None
 
-    def set_songs(self):
+    # ---- teksty w zestawie: fragmenty tekstowe i tekst dnia do melodii
+    def fragment_dialog(self, fr=None, parent=None, attach_choice=None):
+        """Okno fragmentu tekstowego → {'typ', 'tytul', 'tekst'} albo None.
+        attach_choice – tytuł zaznaczonej pieśni: pole „dołącz do tej pieśni” (wynik: fr['_przy_piesni'])."""
+        fr = dict(fr or {'typ': 'czytany'})
+        d = QDialog(parent or self)
+        d.setWindowTitle(_ui("Fragment tekstowy w zestawie"))
+        form = QFormLayout(d)
+        kind = QComboBox()
+        for key, lab, icon in FRAG_TYPES:
+            kind.addItem(f"{icon} {_ui(lab)}", key)
+        kind.setCurrentIndex(max(0, kind.findData(fr.get('typ') or 'czytany')))
+        kind.setToolTip(_ui("Ogłoszenie pokazuje się też na rzutniku; pozostałe – w planie, w PDF z nutami, "
+                            "w pilocie i w materiałach do nauki"))
+        title = QLineEdit(fr.get('tytul', ''))
+        title.setPlaceholderText(_ui("np. Intencja, Wprowadzenie, Po Komunii – cisza, Wymowa łaciny"))
+        text = QPlainTextEdit(fr.get('tekst', ''))
+        text.setPlaceholderText(_ui("Treść – akapity oddziel pustym wierszem"))
+        text.setMinimumHeight(220)
+        form.addRow(_ui("Rodzaj:"), kind)
+        form.addRow(_ui("Tytuł:"), title)
+        form.addRow(_ui("Treść:"), text)
+        att = None
+        if attach_choice:
+            att = QCheckBox(_ui_t("Dołącz do pieśni „{a}” (notatka przy pieśni na ten występ)", a=attach_choice))
+            att.setToolTip(_ui("Bez zaznaczenia – osobna pozycja w zestawie, za zaznaczoną pieśnią"))
+            form.addRow(att)
+        bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        bb.accepted.connect(d.accept)
+        bb.rejected.connect(d.reject)
+        form.addRow(bb)
+        d.resize(640, 460)
+        text.setFocus()
+        if not d.exec() or not text.toPlainText().strip():
+            return None
+        out = {'typ': kind.currentData(), 'tytul': title.text().strip(), 'tekst': text.toPlainText().strip()}
+        if att is not None and att.isChecked():
+            out['_przy_piesni'] = True
+        return out
+
+    def add_text_fragment(self, part=None, index=None, song_target=None, parent=None):
+        """Nowy fragment tekstowy: osobna pozycja w części part (na pozycji index) albo notatka przy pieśni
+        song_target = (część, numer w części)."""
+        tree = self.setlist
+        title = None
+        if song_target:
+            it = tree.parts[song_target[0]].child(song_target[1])
+            title = it.text(0) if it is not None and it.data(0, Qt.UserRole) != TEXT_SID else None
+        fr = self.fragment_dialog(parent=parent, attach_choice=title)
+        if not fr:
+            return False
+        if fr.pop('_przy_piesni', False) and song_target:
+            n = tree.notes(*song_target)
+            tree.set_notes(song_target[0], song_target[1], dict(n, fragmenty=(n.get('fragmenty') or []) + [fr]))
+        else:
+            if part is None:
+                part = song_target[0] if song_target else (tree.current_part() or
+                                                           (FREE_PART if self.set_kind() != 'msza' else "Przed mszą"))
+            tree.insert_text(part, index, fr)
+        self.save_set()
+        self.pilot_invalidate()
+        return True
+
+    def edit_set_item_texts(self, part, j, parent=None):
+        """Pozycja zestawu: fragment tekstowy – jego okno; pieśń – tekst dnia do melodii i fragmenty przy pieśni."""
+        tree = self.setlist
+        it = tree.parts[part].child(j)
+        if it is None:
+            return False
+        notes = tree.notes(part, j)
+        if it.data(0, Qt.UserRole) == TEXT_SID:
+            fr = self.fragment_dialog(notes.get('fragment'), parent)
+            if not fr:
+                return False
+            tree.set_notes(part, j, dict(notes, fragment=fr))
+            self.save_set()
+            self.pilot_invalidate()
+            return True
+        import modul_liturgia as ml
+        dz = dict(notes.get('dzien') or {})
+        frs = [dict(x) for x in (notes.get('fragmenty') or [])]
+        d = QDialog(parent or self)
+        d.setWindowTitle(_ui_t("Teksty na ten występ – {a}", a=it.text(0)))
+        lay = QVBoxLayout(d)
+        hint = QLabel(_ui("Tekst dnia do tej melodii (antyfona, psalm, aklamacja): na rzutniku – tylko refren; w PDF "
+                          "z nutami i w materiałach do nauki – strona zaraz po nutach; w pilocie – pod nutami."))
+        hint.setWordWrap(True)
+        hint.setStyleSheet("color: #7a6a55;")
+        lay.addWidget(hint)
+        gb = QGroupBox(_ui("📜 Tekst dnia do melodii"))
+        fl = QFormLayout(gb)
+        kind = QComboBox()
+        for key, lab in DAY_KINDS:
+            kind.addItem(_ui(lab), key)
+        guess = 'psalm' if part == "Psalm" else 'aklamacja' if part == "Alleluja" else 'antyfona'
+        kind.setCurrentIndex(max(0, kind.findData(dz.get('rodzaj') or guess)))
+        sig = QLineEdit(dz.get('sigla', ''))
+        sig.setPlaceholderText(_ui("np. Ps 23, 1-6"))
+        day = QLineEdit(dz.get('dzien', ''))
+        day.setPlaceholderText(_ui("np. XV niedziela zwykła"))
+        ref = QPlainTextEdit(dz.get('refren', ''))
+        ref.setPlaceholderText(_ui("refren / antyfona – to pokaże się na rzutniku"))
+        ref.setFixedHeight(64)
+        body = QPlainTextEdit(dz.get('zwrotki', ''))
+        body.setPlaceholderText(_ui("zwrotki (werset) – oddziel pustym wierszem"))
+        body.setMinimumHeight(170)
+        row = QHBoxLayout()
+        b_lit = QPushButton(_ui("📖 Z liturgii dnia"))
+        b_lit.setToolTip(_ui("Psalm albo aklamacja z liturgii z daty występu (pobrana wcześniej albo z internetu)"))
+        b_clr = QPushButton(_ui("✕ Wyczyść"))
+        row.addWidget(b_lit)
+        row.addWidget(b_clr)
+        row.addStretch(1)
+        fl.addRow(_ui("Rodzaj:"), kind)
+        fl.addRow(_ui("Sigla:"), sig)
+        fl.addRow(_ui("Dzień:"), day)
+        fl.addRow(_ui("Refren:"), ref)
+        fl.addRow(_ui("Zwrotki:"), body)
+        fl.addRow(row)
+        lay.addWidget(gb)
+        info = QLabel()
+        info.setStyleSheet("color: #7a6a55;")
+        lay.addWidget(info)
+
+        def from_lit():
+            key = kind.currentData() if kind.currentData() in ('psalm', 'aklamacja') else guess
+            if key not in ('psalm', 'aklamacja'):
+                key = 'psalm'
+            date = self.m_date.date().toPython()
+            lit = self.db.get_liturgy(date.isoformat())
+            if not (lit or {}).get('sekcje', {}).get(key):
+                QApplication.setOverrideCursor(Qt.WaitCursor)
+                try:
+                    lit = ml.fetch_any(date)
+                    self.db.set_liturgy(date.isoformat(), lit)
+                except Exception as e:
+                    info.setText(_ui_t("Nie udało się pobrać: {a}", a=e))
+                    return
+                finally:
+                    QApplication.restoreOverrideCursor()
+            t = liturgy_day_text(lit, key)
+            if not t:
+                info.setText(_ui("W liturgii z tej daty nie ma tego tekstu – wpisz go."))
+                return
+            kind.setCurrentIndex(max(0, kind.findData(key)))
+            sig.setText(t['sigla'])
+            day.setText(t['dzien'])
+            ref.setPlainText(t['refren'])
+            body.setPlainText(t['zwrotki'])
+            info.setText(_ui_t("Z liturgii: {a} – sprawdź i popraw.", a=date.strftime("%d.%m.%Y")))
+        b_lit.clicked.connect(from_lit)
+        b_clr.clicked.connect(lambda: [w_.clear() for w_ in (sig, day, ref, body)])
+
+        g2 = QGroupBox(_ui("Fragmenty przy tej pieśni (tylko na ten występ)"))
+        v2 = QVBoxLayout(g2)
+        lst = QListWidget()
+        lst.setMaximumHeight(120)
+        v2.addWidget(lst)
+
+        def fill_list():
+            lst.clear()
+            for fr in frs:
+                lst.addItem(frag_label(fr) + " – " + fr.get('tekst', '').replace("\n", " ")[:80])
+        fill_list()
+        r2 = QHBoxLayout()
+
+        def add_fr():
+            fr = self.fragment_dialog(parent=d)
+            if fr:
+                frs.append(fr)
+                fill_list()
+
+        def edit_fr(*_):
+            k = lst.currentRow()
+            if 0 <= k < len(frs):
+                fr = self.fragment_dialog(frs[k], parent=d)
+                if fr:
+                    frs[k] = fr
+                    fill_list()
+
+        def del_fr():
+            k = lst.currentRow()
+            if 0 <= k < len(frs):
+                del frs[k]
+                fill_list()
+        lst.itemDoubleClicked.connect(edit_fr)
+        for txt, fn in (("＋ Dodaj", add_fr), ("✎ Zmień", edit_fr), ("✕ Usuń", del_fr)):
+            b = QPushButton(_ui(txt))
+            b.clicked.connect(fn)
+            r2.addWidget(b)
+        r2.addStretch(1)
+        v2.addLayout(r2)
+        lay.addWidget(g2)
+        bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        bb.accepted.connect(d.accept)
+        bb.rejected.connect(d.reject)
+        lay.addWidget(bb)
+        d.resize(720, 760)
+        if not d.exec():
+            return False
+        new_dz = {'rodzaj': kind.currentData(), 'sigla': sig.text().strip(), 'dzien': day.text().strip(),
+                  'refren': ref.toPlainText().strip(), 'zwrotki': body.toPlainText().strip()}
+        tree.set_notes(part, j, dict(notes, dzien=new_dz if has_day_text(new_dz) else "", fragmenty=frs or ""))
+        self.save_set()
+        self.pilot_invalidate()
+        return True
+
+    def set_songs(self, with_text=False):
+        """Pieśni zestawu (słowniki z '_czesc' i '_uwagi' – w nich tekst dnia i fragmenty przy pieśni).
+        with_text – także fragmenty tekstowe jako pozycje: {'id': None, '_fragment': {...}, …}."""
         if self.dirty and self.song and self.song.get('id') in self.set_ids():
             self.save_song()
         out = []
         idx = {}
-        for part, sid in self.set_entries():
+        for part, sid in self.set_items():
             j = idx[part] = idx.get(part, -1) + 1
+            if sid == TEXT_SID:
+                fr = self.setlist.notes(part, j).get('fragment') or {}
+                if with_text and (fr.get('tekst') or '').strip():
+                    out.append({'id': None, 'title': frag_title(fr), 'refren': '', 'zwrotki_raw': fr.get('tekst', ''),
+                                'config': self.default_cfg(), 'kategoria': '', 'tagi': '', 'uwagi': '', 'spiewnik': '',
+                                '_czesc': part, '_uwagi': {}, '_fragment': fr})
+                continue
             song = self.db.get(sid)
             if song:
                 song = dict(song)
@@ -10200,7 +10856,17 @@ class MainWindow(QMainWindow):
     def plan_rows(self, songs):
         """Wiersze planu: część, pieśń, śpiewnik, aranżacja, tonacja (wpisana albo z nut), wykonawca, uwagi."""
         rows = []
-        for n, s_ in enumerate(songs, 1):
+        n = 0
+        for s_ in songs:
+            fr = s_.get('_fragment')
+            if fr:                                        # fragment tekstowy – wiersz bez numeru, z treścią
+                txt = (fr.get('tekst') or '').strip()
+                rows.append({'n': '·', 'part': s_.get('_czesc') if s_.get('_czesc') not in (None, FREE_PART) else '',
+                             'title': frag_label(fr), 'book': '', 'arr': '', 'arr_how': '', 'key': '', 'key_how': '',
+                             'perf': '', 'rem': txt if len(txt) <= 400 else txt[:400].rstrip() + "…",
+                             'att': ''})
+                continue
+            n += 1
             u = s_.get('_uwagi') or {}
             arr, _lab, how_arr = self.song_arrangement(s_.get('id'), u)
             key, key_how = u.get('tonacja', ''), ''
@@ -10215,6 +10881,16 @@ class MainWindow(QMainWindow):
                          'arr_how': _ui("preferowana") if how_arr == 'preferowana' else '',
                          'key': key, 'key_how': key_how, 'perf': u.get('wykonawca', ''),
                          'rem': u.get('uwagi', ''), 'att': u.get('zwroc', '')})
+            dz = u.get('dzien') or {}
+            if has_day_text(dz):                          # tekst dnia do tej melodii
+                first = next((l.strip() for l in ((dz.get('refren') or '') + "\n" + (dz.get('zwrotki') or '')).splitlines()
+                              if l.strip()), '')
+                rows[-1]['book'] = " · ".join(x for x in (rows[-1]['book'], "📜 " + day_heading(dz) +
+                                                          (f": „{first}”" if first else "")) if x)
+            for fr2 in song_text_extras(s_):              # fragmenty przy pieśni: uwagi dla muzyków → „na co zwrócić uwagę”
+                line = f"{frag_label(fr2)}: {fr2['tekst'].strip()}"
+                key2 = 'att' if fr2.get('typ') == 'muzycy' else 'rem'
+                rows[-1][key2] = "\n".join(x for x in (rows[-1][key2], line) if x)
         return rows
 
     def plan_head(self):
@@ -10251,7 +10927,7 @@ class MainWindow(QMainWindow):
 
     def plan_html(self, songs=None, big=None):
         """Plan występu do przeglądarki (druk z przeglądarki; A− / A+ – wielkość liter)."""
-        songs = self.set_songs() if songs is None else songs
+        songs = self.set_songs(with_text=True) if songs is None else songs
         if big is None:
             big = self.settings.value("plan_duza_czcionka", False, type=bool)
         rows = self.plan_rows(songs)
@@ -10355,7 +11031,8 @@ td.title b{{font-size:1.05em}}.small{{color:#888;font-size:.82em}}td.key b{{whit
     def export_set_pdf(self, where='zestaw'):
         """Zestaw w jednym PDF: plan występu (tabela), teksty pieśni i nuty – z zakładek Zestaw, Próba, Występ."""
         import io
-        songs = self.set_songs()
+        songs = self.set_songs(with_text=True)
+        n_songs = sum(1 for s_ in songs if s_.get('id'))
         if not songs:
             QMessageBox.information(self, APP_NAME, "Zestaw jest pusty – najpierw dodaj pieśni.")
             return
@@ -10363,7 +11040,10 @@ td.title b{{font-size:1.05em}}.small{{color:#888;font-size:.82em}}td.key b{{whit
         d = QDialog(self)
         d.setWindowTitle("Eksportuj zestaw w PDF")
         lay = QVBoxLayout(d)
-        lay.addWidget(QLabel(f"<b>{H.escape(self.mass_title())}</b> – {len(songs)} " + _ui("pieśni")))
+        n_txt = len(songs) - n_songs + sum(1 for s_ in songs if s_.get('id') and (
+            has_day_text((s_.get('_uwagi') or {}).get('dzien')) or song_text_extras(s_)))
+        lay.addWidget(QLabel(f"<b>{H.escape(self.mass_title())}</b> – {n_songs} " + _ui("pieśni") +
+                             (" · " + _ui_t("teksty do nut: {a}", a=n_txt) if n_txt else "")))
         c_plan = QCheckBox("Plan występu (tabela: część, pieśń, aranżacja, tonacja, wykonawca, uwagi)")
         c_pbig = QCheckBox("Plan występu dużą czcionką")
         c_pbig.setChecked(st.value("plan_duza_czcionka", False, type=bool))
@@ -10452,13 +11132,18 @@ td.title b{{font-size:1.05em}}.small{{color:#888;font-size:.82em}}td.key b{{whit
                 else:                                       # same nuty – po kolei, z zakładkami
                     for n, sg in enumerate(songs, 1):
                         first = len(wr.pages)
-                        for _, data in self._set_scores_pdf(sg, want, c_sk.isChecked()):
+                        for _, data in ([] if sg.get('_fragment') else self._set_scores_pdf(sg, want, c_sk.isChecked())):
                             try:
                                 wr.append(PdfReader(io.BytesIO(bytes(data))))
                             except Exception:
                                 pass
+                        extra = texts_html(sg)              # tekst dnia i fragmenty – strona zaraz po nutach
+                        if extra:
+                            wr.append(PdfReader(io.BytesIO(html_pdf(extra, sg.get('title', ''),
+                                                                    18 if big.isChecked() else 13))))
                         if len(wr.pages) > first:
-                            wr.add_outline_item(f"{n}. {sg.get('title', '')}", first)
+                            label = frag_label(sg['_fragment']) if sg.get('_fragment') else sg.get('title', '')
+                            wr.add_outline_item(f"{n}. {label}", first)
             wr.add_metadata({"/Title": self.mass_title(), "/Creator": f"{APP_NAME} {VERSION}"})
             with open(path, "wb") as f:
                 wr.write(f)
@@ -10599,7 +11284,7 @@ td.title b{{font-size:1.05em}}.small{{color:#888;font-size:.82em}}td.key b{{whit
         return bytes(buf.data())
 
     def open_plan(self):
-        songs = self.set_songs()
+        songs = self.set_songs(with_text=True)
         if not songs:
             QMessageBox.information(self, APP_NAME, "Zestaw jest pusty.")
             return
@@ -10610,8 +11295,8 @@ td.title b{{font-size:1.05em}}.small{{color:#888;font-size:.82em}}td.key b{{whit
         QDesktopServices.openUrl(QUrl.fromLocalFile(path))
 
     def present_setlist(self):
-        songs = self.set_songs()
-        if not songs:
+        songs = self.set_songs(with_text=True)
+        if not any(s_.get('id') for s_ in songs):
             QMessageBox.information(self, APP_NAME, "Zestaw jest pusty – dodaj pieśni z listy wyszukiwania.")
             return
         self._open_present(build_set_deck(songs, self.sep_chk.isChecked()), 0, True)
@@ -11668,7 +12353,7 @@ td.title b{{font-size:1.05em}}.small{{color:#888;font-size:.82em}}td.key b{{whit
             self.statusBar().showMessage(f"Pilot działa: {self.pilot.url(False)}  PIN {self.pilot.token}")
 
     def pilot_invalidate(self):
-        self._pilot_set_cache = (None, None, None)  # baza się zmieniła – dane zestawu i pieśni policz od nowa
+        self._pilot_set_cache = (None, None, None, None)  # baza się zmieniła – dane zestawu i pieśni policz od nowa
         self._pilot_song_cache = (0, None, [])
         if self.pilot:
             self.pilot.invalidate()
@@ -11701,9 +12386,10 @@ td.title b{{font-size:1.05em}}.small{{color:#888;font-size:.82em}}td.key b{{whit
 
     def _pilot_setdeck(self):
         """Slajdy zestawu do podglądu w pilocie (budowane tylko po zmianie zestawu)."""
-        key = (tuple(self.set_entries()), self.sep_chk.isChecked())
+        key = (tuple(self.set_items()), json.dumps(self.setlist.all_notes(True), sort_keys=True, default=str),
+               self.sep_chk.isChecked())
         if self._pilot_set_deck[0] != key:
-            songs = self.set_songs()
+            songs = self.set_songs(with_text=True)
             self._pilot_set_deck = (key, build_set_deck(songs, self.sep_chk.isChecked()) if songs else [])
         return self._pilot_set_deck[1]
 
@@ -11733,13 +12419,14 @@ td.title b{{font-size:1.05em}}.small{{color:#888;font-size:.82em}}td.key b{{whit
                                                   for a in self.db.attachments(sid)] if sid else [])
         song, atts = self._pilot_song_cache[1], self._pilot_song_cache[2]
         entries, notes = self.set_entries(), self.setlist.all_notes()
-        ckey = (tuple(entries), json.dumps(notes, sort_keys=True, default=str, ensure_ascii=False))
+        ckey = (tuple(self.set_items()), json.dumps(self.setlist.all_notes(True), sort_keys=True, default=str,
+                                                     ensure_ascii=False))
         if self._pilot_set_cache[0] != ckey:            # zestaw się zmienił – policz raz
             self._pilot_set_cache = (ckey, self._pilot_set_notes(entries, notes), [
                 {'id': sid_, 'part': part if part != FREE_PART else '', 'song': (self.db.get(sid_) or {}).get('title', ''),
                  'title': (f"{part}: " if part != FREE_PART else "") + (self.db.get(sid_) or {}).get('title', '')}
-                for part, sid_ in entries])
-        set_notes, setlist = self._pilot_set_cache[1], self._pilot_set_cache[2]
+                for part, sid_ in entries], self._pilot_set_texts())
+        set_notes, setlist, set_texts = self._pilot_set_cache[1], self._pilot_set_cache[2], self._pilot_set_cache[3]
         set_index = -1
         if deck and self.present_set:                   # pozycja zestawu = kolejny ciąg slajdów jednej pieśni
             runs, prev = [], None
@@ -11763,20 +12450,46 @@ td.title b{{font-size:1.05em}}.small{{color:#888;font-size:.82em}}td.key b{{whit
             'setlist': setlist,
             'set_title': self.mass_title(), 'set_kind': self.set_kind(),
             'song_id': sid, 'song_title': song['title'] if song else '', 'attachments': atts,
-            'set_index': set_index, 'set_notes': set_notes,
+            'set_index': set_index, 'set_notes': set_notes, 'set_texts': set_texts,
             'slide_items': [{'kind': k, 'text': t} for k, t in cur_items],
             'song_ver': hash(tuple((song or {}).get(k, '') for k in ('title', 'refren', 'zwrotki_raw', 'akordy'))) & 0xffffffff,
         }
         self.pilot.publish(state, images)
 
+    def _pilot_set_texts(self):
+        """Fragmenty tekstowe zestawu dla telefonu: {'at': numer pieśni, przed którą stoi, 'part', 'label', 'text'}."""
+        out, k, seen = [], 0, {}
+        for part, sid in self.set_items():
+            j = seen.get(part, 0)
+            seen[part] = j + 1
+            if sid != TEXT_SID:
+                k += 1
+                continue
+            fr = self.setlist.notes(part, j).get('fragment') or {}
+            if (fr.get('tekst') or '').strip():
+                out.append({'at': k, 'part': part if part != FREE_PART else '', 'label': frag_label(fr),
+                            'text': fr['tekst'].strip(), 'typ': fr.get('typ') or 'czytany'})
+        return out
+
     def _pilot_set_notes(self, entries, notes):
-        """Uwagi dla muzyków równolegle do pozycji zestawu (aranżacja, tonacja z nut) – liczone raz na zestaw."""
+        """Uwagi dla muzyków równolegle do pozycji zestawu (aranżacja, tonacja z nut) – liczone raz na zestaw.
+        Tekst dnia do melodii i fragmenty przy pieśni – gotowe do pokazania (nagłówek, bloki z etykietami)."""
         set_notes, seen = [], {}
         for part, e_sid in entries:
             j = seen.get(part, 0)
             seen[part] = j + 1
             nn = notes.get(part) or []
             sn = {k: v for k, v in ((nn[j] if j < len(nn) else {}) or {}).items() if v}
+            dz = sn.pop('dzien', None)
+            if has_day_text(dz):
+                sn['dzien_tytul'] = day_heading(dz)
+                sn['dzien_bloki'] = [{'label': _ui("Ref.") if lab == _ui("Refren:") else
+                                      ((re.sub(r"\D", "", lab) + ".") if lab and re.search(r"\d", lab) else ""),
+                                      'lines': lines} for lab, lines in day_blocks(dz)]
+            frs = sn.pop('fragmenty', None)
+            if frs:
+                sn['fragmenty'] = [{'label': frag_label(f), 'text': f['tekst'].strip()} for f in frs
+                                   if (f.get('tekst') or '').strip()]
             arr = self.song_arrangement(e_sid, sn)[0]
             if arr and not sn.get('aranzacja'):
                 sn['aranzacja'] = arr
