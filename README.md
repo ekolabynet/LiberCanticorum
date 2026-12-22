@@ -1,6 +1,6 @@
 <p align="center"><img src="program/ikony/liber_canticorum_128.png" width="128" alt="Liber Canticorum"></p>
 
-# Liber Canticorum 0.64.5
+# Liber Canticorum 0.64.6
 *Wolny śpiewnik liturgiczny dla muzyków, chórów i wspólnot Kościoła*  
 *A free liturgical songbook for musicians, choirs and Church communities*
 
@@ -189,6 +189,20 @@ Wygląd: jasny pergamin bez ozdobników, w prawym dolnym rogu inicjał „C” z
 (Ustawienia → „Wygląd: jasny pergamin” – można wyłączyć).
 
 ## Krok po kroku: nowe funkcje
+
+**Od 0.64.6 – instalacja w systemie (Linux): `install.sh`.** Oprócz wersji do rozpakowania program można zainstalować
+jak zwykłą aplikację – z poleceniem `liber-canticorum`, ikoną i skrótem w menu programów. W rozpakowanym folderze:
+1. `./install.sh` – dla wszystkich użytkowników komputera (w `/opt`, zapyta o hasło sudo),
+   albo `./install.sh --uzytkownik` – tylko dla Pana, bez sudo (w `~/.local`).
+2. Instalator najpierw pokazuje, co i gdzie zainstaluje, sprawdza system i pyta o zgodę.
+3. Program uruchamia się z menu albo poleceniem `liber-canticorum`. Przy pierwszym starcie biblioteki pobierają się
+   tak jak dotąd – do `~/.local/share/LiberCanticorum/venv`, z uprawnieniami użytkownika, nigdy jako administrator.
+4. Baza pieśni jest w `~/.local/share/LiberCanticorum`. Przy pierwszym starcie program sam robi **kopię** najnowszej bazy
+   z rozpakowanych wcześniej folderów `LiberCanticorum_…` w katalogu domowym; oryginał zostaje nietknięty.
+Inne opcje: `--sprawdz` (tylko sprawdza system, instalację i sumy kontrolne plików), `--zaleznosci` (doinstaluje
+python3-venv, Tkinter, libxcb-cursor i PortAudio po potwierdzeniu), `--przywroc` (powrót do poprzedniej wersji – zostaje obok),
+`--usun` (odinstalowanie; baza, ustawienia i biblioteki zostają). Nową wersję instaluje się tak samo – `./install.sh`
+z nowego folderu.
 
 **Od 0.64.5 – dwie linie wydań: stabilna i rozwojowa.** Druga liczba numeru wersji mówi, którą linię Pan ma:
 - **parzysta – wersja stabilna** (0.64.x, potem 0.66.x…): tylko poprawki błędów, do używania na Mszy i koncercie;
@@ -543,11 +557,12 @@ Pole **„Słowa na dole”** włącza i wyłącza duże słowa bieżącej frazy
 Po rozpakowaniu w folderze są tylko programy do uruchamiania i ten folder `program`:
 
 ```
-LiberCanticorum_0.64.5/
+LiberCanticorum_0.64.6/
 ├── Liber Canticorum.bat       ← Windows (po 1. starcie obok pojawi się skrót z ikoną)
 ├── Liber Canticorum.desktop   ← Linux (ikona pojawi się po 1. starcie)
 ├── Liber Canticorum.command   ← macOS
 ├── PRZECZYTAJ.txt
+├── install.sh                 ← Linux: instalacja w systemie (menu, polecenie liber-canticorum)
 └── program/                   ← kod, ikony, tła, baza pieśni, ta dokumentacja
 ```
 
@@ -558,6 +573,9 @@ W Windows uruchamiający tworzy w folderze skrót „Liber Canticorum” z ikon�
 a pliki dla innych systemów ukrywa. W Linuksie wpisuje ikonę do pliku `.desktop` i chowa pliki innych systemów.
 
 Z terminala: `program/start.sh` (Linux, macOS) albo `program\start.bat` (Windows).
+
+**Instalacja w systemie (Linux):** `./install.sh` (dla wszystkich) albo `./install.sh --uzytkownik` (tylko dla mnie) –
+opis w „Krok po kroku: nowe funkcje”, pomoc: `./install.sh --pomoc`.
 
 **Skrót w menu i na pulpicie:** `python3 program/uruchom.py --skrot` (Windows: `program\start.bat skrot`).
 

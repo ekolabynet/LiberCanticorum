@@ -255,6 +255,8 @@ def refresh_shortcuts(venv, menu=False):
         return
     if MAC:
         return
+    if os.path.exists(os.path.join(PROG, ".instalacja-systemowa")):
+        return                               # install.sh założył już skrót w menu i polecenie liber-canticorum
     # Linux: plik .desktop w folderze programu (z ikoną) + opcjonalnie w menu
     d = os.path.join(TOP, NAME + ".desktop")
     try:
@@ -321,7 +323,9 @@ def main():
         refresh_shortcuts(venv, menu)
     except Exception:
         pass
-    if menu:
+    if menu and os.path.exists(os.path.join(PROG, ".instalacja-systemowa")):
+        print("Program jest zainstalowany w systemie – skrót w menu już istnieje.")
+    elif menu:
         print("Dodano skrót do menu i na pulpit.")
     cmd = [vpy(venv, gui=True), os.path.join(PROG, "liber_canticorum.py")] + args
     if WIN:

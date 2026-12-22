@@ -1,6 +1,6 @@
 <p align="center"><img src="program/ikony/liber_canticorum_128.png" width="128" alt="Liber Canticorum"></p>
 
-# Liber Canticorum 0.64.5
+# Liber Canticorum 0.64.6
 
 > **Release lines:** an even second number (0.64, 0.66…) is the **stable** line – bug fixes only; an odd one (0.65, 0.67…) is the **development** line with new features to try.
 *A free liturgical songbook for musicians, choirs and Church communities*
@@ -212,10 +212,15 @@ default (“⚙ More settings” for the rest), save as MP3 / OGG / FLAC / WAV.
 
 ## Installation
 
-Unpack `LiberCanticorum_0.64.5.zip` and run:
+Unpack `LiberCanticorum_0.64.6.zip` and run:
 - Windows: `Liber Canticorum.bat` (Python from python.org with “Add python.exe to PATH” is required),
 - Linux: `Liber Canticorum.desktop` or `program/start.sh` (Debian/Ubuntu may need `sudo apt install python3-venv libportaudio2`),
 - macOS: `Liber Canticorum.command`.
+
+**System-wide install on Linux:** `./install.sh` (all users, in `/opt`, asks for sudo) or `./install.sh --uzytkownik`
+(just you, in `~/.local`, no sudo). It adds the `liber-canticorum` command, an icon and a menu entry. Libraries are still
+downloaded per user on first start, never as root; the song database lives in `~/.local/share/LiberCanticorum`.
+More: `--sprawdz` (check only), `--przywroc` (roll back to the previous version), `--usun` (uninstall; your data stays).
 
 On first start the launcher creates an environment with the libraries (a few minutes, needs internet). The
 environment is shared by all versions, so updates only install what has changed. Optional: MuseScore (score preview

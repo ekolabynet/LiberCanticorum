@@ -63,13 +63,24 @@ from PySide6.QtWidgets import (QApplication, QCheckBox, QColorDialog, QComboBox,
 
 APP_NAME = "Liber Canticorum"
 APP_MOTTO = "wolny śpiewnik liturgiczny dla muzyków, chórów i wspólnot Kościoła"
-VERSION = "0.64.5"
+VERSION = "0.64.6"
 # Linie wydań: parzysta druga liczba (0.64, 0.66…) – wersja stabilna, tylko poprawki błędów;
 # nieparzysta (0.65, 0.67…) – wersja rozwojowa z nowymi funkcjami do wypróbowania.
 VERSION_LINE = "stabilna" if int(VERSION.split(".")[1]) % 2 == 0 else "rozwojowa"
 GITHUB_URL = "https://github.com/ekolabynet/LiberCanticorum"
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
 BG_DIR = os.path.join(APP_DIR, "tla")
+# instalacja przez install.sh (folder programu tylko do odczytu): dane użytkownika w jego katalogu domowym
+SYSTEM_INSTALL = os.path.exists(os.path.join(APP_DIR, ".instalacja-systemowa"))
+
+
+def user_data_dir():
+    """Folder danych użytkownika (baza pieśni przy instalacji systemowej)."""
+    if sys.platform == "win32":
+        root = os.environ.get('LOCALAPPDATA', os.path.expanduser('~'))
+    else:
+        root = os.environ.get('XDG_DATA_HOME', os.path.expanduser('~/.local/share'))
+    return os.path.join(root, "LiberCanticorum")
 
 # kafle „Wesprzyj” na ekranie Start: (ikona, tytuł, opis, adres). Adresy można zmienić w pliku wsparcie.json obok programu.
 COPYRIGHT_HTML = """
@@ -12587,7 +12598,8 @@ td.title b{{font-size:1.05em}}.small{{color:#888;font-size:.82em}}td.key b{{whit
             return
         if choice == other:
             path, _ = QFileDialog.getOpenFileName(self, "Baza pieśni z poprzedniej instalacji",
-                                                  os.path.dirname(APP_DIR), "Baza śpiewnika (*.db)")
+                                                  os.path.expanduser("~") if SYSTEM_INSTALL else os.path.dirname(APP_DIR),
+                                                  "Baza śpiewnika (*.db)")
             if not path:
                 return
         else:
@@ -12705,9 +12717,13 @@ def _old_install_dbs():
     top = os.path.dirname(APP_DIR) if os.path.basename(APP_DIR) == "program" else APP_DIR
     parent = os.path.dirname(top)
     out = []
+    parents = [parent]
+    if SYSTEM_INSTALL or not os.access(APP_DIR, os.W_OK):     # instalacja w /opt: szukaj rozpakowanych wersji w ~
+        home = os.path.expanduser("~")
+        parents += [home] + glob.glob(os.path.join(home, "*")) + glob.glob(os.path.join(home, "*", "*"))
     for pat in ("Spiewnik_slajdy*", "LiberCanticorum*"):
-        for d in glob.glob(os.path.join(parent, pat)):
-            if os.path.realpath(d) == os.path.realpath(top):
+        for d in [d for par in parents if os.path.isdir(par) for d in glob.glob(os.path.join(par, pat))]:
+            if not os.path.isdir(d) or os.path.realpath(d) == os.path.realpath(top):
                 continue
             for f in ("spiewnik.db", "liber_canticorum.db", os.path.join("program", "liber_canticorum.db")):
                 if os.path.isfile(os.path.join(d, f)):
@@ -12723,7 +12739,14 @@ def default_db_path():
     p = s.value("db_path", "")
     if p and os.path.exists(p):
         return p
-    base = APP_DIR if os.access(APP_DIR, os.W_OK) else os.path.expanduser("~")
+    if SYSTEM_INSTALL or not os.access(APP_DIR, os.W_OK):
+        legacy = os.path.join(os.path.expanduser("~"), "liber_canticorum.db")    # do 0.64.5: baza w ~
+        if os.path.exists(legacy):
+            return legacy
+        base = user_data_dir()
+        os.makedirs(base, exist_ok=True)
+    else:
+        base = APP_DIR
     target = os.path.join(base, "liber_canticorum.db")
     if os.path.exists(target):
         return target

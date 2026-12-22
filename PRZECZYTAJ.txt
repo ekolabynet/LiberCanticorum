@@ -13,6 +13,13 @@ PIERWSZE URUCHOMIENIE pobiera biblioteki (ok. 600 MB, kilka minut, potrzebny int
 Są one wspólne dla wszystkich wersji – kolejne wersje uruchamiają się od razu.
 Potrzebny jest Python 3.10 lub nowszy (python.org; w Windows zaznacz „Add python.exe to PATH”).
 
+INSTALACJA W SYSTEMIE (Linux, opcjonalnie) – polecenie liber-canticorum i skrót w menu:
+  ./install.sh               dla wszystkich użytkowników (w /opt, zapyta o hasło sudo)
+  ./install.sh --uzytkownik  tylko dla mnie (w ~/.local, bez sudo)
+  ./install.sh --pomoc       pozostałe opcje: sprawdzenie, powrót do poprzedniej wersji, odinstalowanie
+  Baza pieśni jest wtedy w ~/.local/share/LiberCanticorum (przy pierwszym starcie program
+  kopiuje tam najnowszą bazę z rozpakowanych wcześniej folderów LiberCanticorum_…).
+
 SKRÓT W MENU I NA PULPICIE:  python3 program/uruchom.py --skrot
   (Windows: w folderze program uruchom „start.bat skrot”).
 
