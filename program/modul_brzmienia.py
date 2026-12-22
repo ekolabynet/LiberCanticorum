@@ -19,7 +19,8 @@ import numpy as np
 
 SR = 32000
 
-BUILTIN = [('wb:proste', 'Prosty ton (gdy brak SoundFontu)')]
+BUILTIN = [('wb:aa', 'Chór „aa” (wbudowany, bez SoundFontu)'), ('wb:uu', 'Chór „uu” (wbudowany)'),
+           ('wb:proste', 'Prosty ton (gdy brak SoundFontu)')]
 GM_PRESETS = [                      # (bank, program, nazwa) – standard General MIDI
     (0, 52, 'Choir Aahs – chór „aa”'), (0, 53, 'Voice Oohs – chór „uu”'), (0, 19, 'Church Organ – organy kościelne'),
     (0, 20, 'Reed Organ – fisharmonia'), (0, 16, 'Drawbar Organ'), (0, 0, 'Fortepian'), (0, 48, 'Smyczki'),
@@ -40,6 +41,62 @@ def render_builtin(kind, pitch, dur, vel, sr=SR, seed=0):
     w = sum(a * np.sin(2 * np.pi * f0 * k * t) for k, a in ((1, 1.0), (2, 0.35), (3, 0.12)) if f0 * k < sr / 2)
     env = np.minimum(1.0, t / 0.015) * np.where(t < dur, 1.0, np.maximum(0.0, 1 - (t - dur) / release))
     return (w * env * (vel / 127) * 0.8).astype(np.float32)
+
+
+def render_piano(pitch, dur, vel, sr=SR, seed=0):
+    """Prosty wbudowany „fortepian” (gdy brak SoundFontu): szybki atak, wygasające alikwoty, lekka niestroiwość."""
+    f0 = 440.0 * 2 ** ((pitch - 69) / 12)
+    release = 0.25
+    n = int((dur + release) * sr)
+    t = np.arange(n, dtype=np.float32) / sr
+    B = 0.0004                                              # niestroiwość strun
+    w = np.zeros(n, np.float32)
+    for k, a in ((1, 1.0), (2, 0.55), (3, 0.3), (4, 0.18), (5, 0.1), (6, 0.06), (7, 0.04)):
+        fk = f0 * k * float(np.sqrt(1 + B * k * k))
+        if fk >= sr / 2:
+            break
+        decay = 1.2 + 0.0025 * fk * (1 + 0.3 * k)           # wyższe alikwoty gasną szybciej
+        w += (a * np.exp(-decay * t) * np.sin(2 * np.pi * fk * t)).astype(np.float32)
+    env = np.minimum(1.0, t / 0.004) * np.where(t < dur, 1.0, np.maximum(0.0, 1 - (t - dur) / release))
+    return (w * env * (vel / 127) * 0.6).astype(np.float32)
+
+
+# Wbudowany „chór”: synteza formantowa samogłoski z vibrato i lekkim chórusem (kilka głosów rozstrojonych
+# o kilka centów) – czysty, śpiewny dźwięk do nauki głosów, gdy na komputerze nie ma SoundFontu.
+VOWELS = {                     # formanty: (częstotliwość Hz, szerokość Hz, amplituda)
+    'aa': ((730, 90, 1.0), (1090, 110, 0.55), (2440, 170, 0.22), (3000, 250, 0.12)),
+    'uu': ((320, 60, 1.0), (800, 90, 0.35), (2240, 160, 0.06), (3000, 250, 0.03)),
+}
+
+
+def _formant_gain(f, vowel):
+    g = 0.02
+    for F, B, A in VOWELS[vowel]:
+        g += A / (1.0 + ((f - F) / (B / 2)) ** 2)
+    return g
+
+
+def render_choir(vowel, pitch, dur, vel, sr=SR, seed=0):
+    f0 = 440.0 * 2 ** ((pitch - 69) / 12)
+    attack, release = 0.07, 0.14
+    n = int((dur + release) * sr)
+    t = np.arange(n, dtype=np.float32) / sr
+    rng = np.random.default_rng(seed)
+    K = max(1, min(24, int(min(4500.0, sr / 2 - 200) / f0)))
+    amps = np.array([_formant_gain(k * f0, vowel) / k ** 0.5 for k in range(1, K + 1)], np.float32)
+    amps /= max(1e-6, float(np.sqrt((amps ** 2).sum())))
+    ramp = np.clip((t - 0.25) / 0.4, 0.0, 1.0)               # vibrato narasta po wejściu dźwięku
+    out = np.zeros(n, np.float32)
+    for det in (-6.0, 5.0):                                   # dwa głosy lekko rozstrojone = „chór”
+        ph0 = rng.uniform(0, 2 * np.pi)
+        vib = 22.0 * ramp * np.sin(2 * np.pi * rng.uniform(5.0, 5.8) * t + ph0)
+        f = f0 * 2 ** ((det + vib) / 1200.0)
+        phase = 2 * np.pi * np.cumsum(f) / sr
+        for k in range(K):
+            out += amps[k] * np.sin((k + 1) * phase + rng.uniform(0, 2 * np.pi))
+    out *= 0.5
+    env = np.minimum(1.0, t / attack) ** 1.5 * np.where(t < dur, 1.0, np.maximum(0.0, 1 - (t - dur) / release))
+    return (out * env * (vel / 127) * 0.7).astype(np.float32)
 
 
 # =====================================================================
@@ -359,6 +416,12 @@ def render_note(instr, pitch, dur, vel, sf=None, sr=SR, seed=0):
         out = sf.render(int(bank), int(prog), pitch, dur, vel, sr)
         if out is not None:
             return out
+        if instr in ('sf:0:52', 'sf:0:53', 'sf:0:54'):           # chór bez SoundFontu – wbudowany chór
+            return render_choir('uu' if instr == 'sf:0:53' else 'aa', pitch, dur, vel, sr, seed)
+    if instr in ('wb:aa', 'wb:uu'):
+        return render_choir(instr[3:], pitch, dur, vel, sr, seed)
+    if instr in ('wb:piano', 'sf:0:0', 'sf:0:1', 'sf:0:2'):    # fortepian bez SoundFontu – wbudowany
+        return render_piano(pitch, dur, vel, sr)
     return render_builtin('proste', pitch, dur, vel, sr, seed)
 
 

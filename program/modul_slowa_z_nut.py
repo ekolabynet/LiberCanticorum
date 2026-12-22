@@ -26,26 +26,44 @@ _SENT_END = re.compile(r'[.;:!?…]["”»)]?$')
 # ---------------------------------------------------------------------
 # Zdarzenie = jedna nuta (miejsce w nutach) z sylabami zwrotek: {nr_zwrotki: (sylaba, czy_koniec_słowa)}
 
+def _is_title_tok(w):
+    return w.startswith('[') and w.endswith(']')
+
+
 def _words(seq):
-    """[(sylaba, koniec_słowa)] → lista słów."""
-    words, cur = [], ""
-    for syl, end in seq:
+    """[(sylaba, koniec_słowa[, tytuł_części])] → lista słów; tytuł części jako osobne „słowo” [Tytuł]
+    przed słowem, od którego część się zaczyna."""
+    words, cur, pending = [], "", []
+
+    def push(w):
+        w = re.sub(r'^\d{1,2}\.\s*', '', w.strip())   # numer zwrotki przy pierwszej sylabie („1. Wo-dy”) – usuń
+        if w:
+            words.extend(f"[{t}]" for t in pending)
+            pending.clear()
+            words.append(w)
+
+    for item in seq:
+        syl, end = item[0], item[1]
+        if len(item) > 2 and item[2]:
+            pending.append(item[2])
         cur += syl
         if end:
-            if cur.strip():
-                words.append(cur.strip())
+            push(cur)
             cur = ""
-    if cur.strip():
-        words.append(cur.strip())
-    # numer zwrotki wpisany przy pierwszej sylabie („1. Wo-dy”, „2.Mo-cy”) – usuń
-    words = [re.sub(r'^\d{1,2}\.\s*', '', w) for w in words]
-    return [w for w in words if w]
+    push(cur)
+    return words
 
 
 def _lines(words, max_words=8):
     """Słowa → wiersze: koniec wiersza po interpunkcji (gdy wiersz ma już kilka słów) albo gdy za długi."""
     lines, cur = [], []
     for w in words:
+        if _is_title_tok(w):                         # tytuł części – osobny wiersz nad słowami
+            if cur:
+                lines.append(" ".join(cur))
+                cur = []
+            lines.append(w)
+            continue
         cur.append(w)
         n = len(cur)
         if (_SENT_END.search(w) and n >= 2) or (_PUNCT_END.search(w) and n >= 4) or n >= max_words + 3 or \
@@ -57,7 +75,8 @@ def _lines(words, max_words=8):
     # bardzo krótki wiersz dołącz do poprzedniego
     out = []
     for ln in lines:
-        if out and len(ln.split()) <= 1 and len(out[-1].split()) < max_words:
+        if out and len(ln.split()) <= 1 and len(out[-1].split()) < max_words and not _is_title_tok(ln) \
+                and not _is_title_tok(out[-1]):
             out[-1] += " " + ln
         else:
             out.append(ln)
@@ -67,15 +86,32 @@ def _lines(words, max_words=8):
 def events_to_song(events, title=""):
     """Zdarzenia → {'title', 'refren', 'zwrotki': [tekst, …]}.
     Refren = dłuższy fragment, w którym słowa ma tylko pierwsza zwrotka, choć gdzie indziej zwrotek jest więcej."""
-    explicit = [e['R'] for e in events if 'R' in e]          # sylaby oznaczone „Ref.”
-    events = [{k: v for k, v in e.items() if k != 'R'} for e in events]
-    events = [e for e in events if e]
+    # tytuły części (tekst pięciolinii, np. „Kondakion wstępny”) – klucz 'T' zdarzenia; zdarzenie bez sylab
+    # przekazuje tytuł następnemu
+    titles, clean, pend = {}, [], []
+    for e in events:
+        if e.get('T'):
+            pend.append(e['T'])
+        e2 = {k: v for k, v in e.items() if k != 'T'}
+        if e2:
+            if pend:
+                titles[len(clean)] = " · ".join(pend)
+                pend = []
+            clean.append(e2)
+    events = clean
+    explicit = [e['R'] + (titles.get(i),) for i, e in enumerate(events) if 'R' in e]   # sylaby oznaczone „Ref.”
+    keep = [i for i, e in enumerate(events) if any(k != 'R' for k in e)]
+    titles = {keep.index(i): t for i, t in titles.items() if i in keep}
+    events = [{k: v for k, v in events[i].items() if k != 'R'} for i in keep]
     verses = sorted({v for e in events for v in e})
+
+    def syl(i, v):
+        return events[i][v] + (titles.get(i),)
     if not verses:
         ref = _words(explicit) if explicit else []
         return {'title': title, 'refren': "\n".join(_lines(ref)) if ref else '', 'zwrotki': []}
     if explicit:
-        zw = [w for w in (_words([e[v] for e in events if v in e]) for v in verses) if w]
+        zw = [w for w in (_words([syl(i, v) for i, e in enumerate(events) if v in e]) for v in verses) if w]
         return {'title': title.strip(), 'refren': "\n".join(_lines(_words(explicit))),
                 'zwrotki': ["\n".join(_lines(w)) for w in zw]}
     first = verses[0]
@@ -94,25 +130,41 @@ def events_to_song(events, title=""):
             if len(run) >= 6 and sum(1 for e in run if e[first][1]) >= 3:
                 refrain_idx.update(range(k, j))
             k = j
-    ref = _words([events[i][first] for i in sorted(refrain_idx)])
+    ref = _words([syl(i, first) for i in sorted(refrain_idx)])
     zw = []
     for v in verses:
-        seq = [e[v] for i, e in enumerate(events) if v in e and i not in refrain_idx]
+        seq = [syl(i, v) for i, e in enumerate(events) if v in e and i not in refrain_idx]
         w = _words(seq)
         if w:
             zw.append("\n".join(_lines(w)))
     return {'title': title.strip(), 'refren': "\n".join(_lines(ref)) if ref else '', 'zwrotki': zw}
 
 
+def split_at_titles(text):
+    """Zwrotka z tytułami części w środku → osobne zwrotki, każda od swojego tytułu (osobne slajdy)."""
+    out, cur = [], []
+    for ln in (text or "").split("\n"):
+        if _is_title_tok(ln.strip()) and any(not _is_title_tok(x.strip()) for x in cur):
+            out.append("\n".join(cur))
+            cur = []
+        cur.append(ln)
+    if cur:
+        out.append("\n".join(cur))
+    return [x for x in out if x.strip()]
+
+
 def song_to_text(song):
-    """Tekst w formacie, który rozumie import programu (tytuł, Ref.:, 1., 2., …)."""
+    """Tekst w formacie, który rozumie import programu (tytuł, Ref.:, 1., 2., …).
+    Zwrotki zaczynające się tytułem części ([Ikos 1]) bez numerów – tytuł mówi, co to za część."""
     out = [song.get('title') or "Bez tytułu", ""]
     if song.get('refren'):
         out += ["Ref.: " + song['refren'], ""]
-    n = len(song.get('zwrotki', []))
+    zw = [p for z in song.get('zwrotki', []) for p in split_at_titles(z)]
+    n = len(zw)
     extra = song.get('dopisek', '')
-    numbered = n > 1 or bool(re.match(r'\s*\d+\.', extra))
-    for i, z in enumerate(song.get('zwrotki', []), 1):
+    titled = n > 0 and all(_is_title_tok(z.strip().split("\n")[0]) for z in zw)
+    numbered = (n > 1 or bool(re.match(r'\s*\d+\.', extra))) and not titled
+    for i, z in enumerate(zw, 1):
         out += [f"{i}. {z}" if numbered else z, ""]
     if extra:
         out += [extra, ""]
@@ -148,6 +200,41 @@ def _text_of(el):
     return re.sub(r'\s+', ' ', "".join(el.itertext())).strip() if el is not None else ""
 
 
+_DUR = {'longa': 4, 'breve': 2, 'whole': 1, 'half': 0.5, 'quarter': 0.25, 'eighth': 0.125, '16th': 0.0625,
+        '32nd': 0.03125, '64th': 0.015625, '128th': 0.0078125}
+# tekst pięciolinii, który nie jest tytułem części (wskazówki wykonawcze)
+_NOT_TITLE = re.compile(r'^(rit|rall|accel|a tempo|tempo|cresc|decresc|dim|poco|molto|più|piu|meno|sempre|subito|'
+                        r'legato|staccato|marcato|tenuto|fermata|d\.\s?c|d\.\s?s|fine|coda|segno|al |simile|'
+                        r'ad lib|pizz|arco|attacca|[pmfsz]{1,4}\b|\d+\s*x|x\s*\d+)', re.I)
+
+
+def _title_text(t):
+    t = re.sub(r'\s+', ' ', t or '').strip().strip('[]')
+    return t if len(t) >= 2 and not _NOT_TITLE.match(t) and any(c.isalpha() for c in t) else ""
+
+
+def _merge_staves(staves, titles):
+    """staves: [{(takt, poz): zdarzenie}] – sylaby z pięciolinii o największej liczbie sylab, a w taktach, w których
+    ona nie ma słów (np. partia solisty na innej pięciolinii) – z innej; titles: [((takt, poz), tekst)]."""
+    if not staves:
+        return []
+    staves = sorted(staves, key=lambda st: -sum(len(e) for e in st.values()))
+    merged = dict(staves[0])
+    have = {k[0] for k in merged}
+    for st in staves[1:]:
+        add = {k: e for k, e in st.items() if k[0] not in have}
+        merged.update(add)
+        have |= {k[0] for k in add}
+    keys = sorted(merged)
+    events = [dict(merged[k]) for k in keys]
+    for key, t in sorted(titles):
+        i = next((n for n, k in enumerate(keys) if k >= key), None)
+        if i is not None:
+            events[i]['T'] = (events[i]['T'] + " · " + t) if events[i].get('T') and t not in events[i]['T'] \
+                else events[i].get('T') or t
+    return events
+
+
 def read_mscx(path):
     root = ET.fromstring(_mscx_bytes(path))
     score = root.find('Score') if root.find('Score') is not None else root
@@ -161,32 +248,55 @@ def read_mscx(path):
             if m.get('name') == 'workTitle' and (m.text or '').strip():
                 title = m.text.strip()
                 break
-    best = []
-    for staff in score.findall('Staff'):              # pięciolinia z największą liczbą sylab
-        events = []
-        for measure in staff.iter('Measure'):
+    staves, titles = [], []
+    for staff in score.findall('Staff'):
+        events = {}
+        for mi, measure in enumerate(staff.findall('Measure')):
             voices = measure.findall('voice') or [measure]
-            # w jednym takcie: sylaby z pierwszego głosu, który je ma
+            got = False
             for voice in voices:
-                evs = []
+                pos, ratio, evs = 0.0, 1.0, {}
                 for ch in voice:
-                    if ch.tag != 'Chord':
-                        continue
-                    e = {}
-                    for ly in ch.findall('Lyrics'):
-                        no = int(ly.findtext('no') or 0)
-                        syl = _text_of(ly.find('text'))
-                        if not syl:
-                            continue
-                        kind = (ly.findtext('syllabic') or 'single').strip()
-                        e[no] = (syl, kind in ('single', 'end'))
-                    if e:
-                        evs.append(e)
-                if evs:
-                    events += evs
-                    break
-        if sum(len(e) for e in events) > sum(len(e) for e in best):
-            best = events
+                    if ch.tag == 'location':
+                        f = ch.findtext('fractions')
+                        if f and '/' in f:
+                            a, b = f.split('/')
+                            pos += int(a) / int(b)
+                    elif ch.tag == 'Tuplet':
+                        try:
+                            ratio = int(ch.findtext('normalNotes')) / int(ch.findtext('actualNotes'))
+                        except (TypeError, ValueError, ZeroDivisionError):
+                            ratio = 1.0
+                    elif ch.tag == 'endTuplet':
+                        ratio = 1.0
+                    elif ch.tag in ('StaffText', 'SystemText'):
+                        t = _title_text(_text_of(ch.find('text')))
+                        if t:
+                            titles.append(((mi, round(pos, 4)), t))
+                    elif ch.tag in ('Chord', 'Rest'):
+                        dt = ch.findtext('durationType') or 'quarter'
+                        if dt == 'measure':
+                            d = 0.0
+                        else:
+                            dots = int(ch.findtext('dots') or 0)
+                            d = _DUR.get(dt, 0.25) * (2 - 0.5 ** dots) * ratio
+                        if ch.tag == 'Chord' and not got:
+                            e = {}
+                            for ly in ch.findall('Lyrics'):
+                                no = int(ly.findtext('no') or 0)
+                                syl = _text_of(ly.find('text'))
+                                if not syl:
+                                    continue
+                                kind = (ly.findtext('syllabic') or 'single').strip()
+                                e[no] = (syl, kind in ('single', 'end'))
+                            if e:
+                                evs[(mi, round(pos, 4))] = e
+                        pos += d
+                if evs and not got:                   # w jednym takcie: sylaby z pierwszego głosu, który je ma
+                    events.update(evs)
+                    got = True
+        staves.append(events)
+    best = _merge_staves([st for st in staves if st], titles)
     if not best:
         raise RuntimeError("W nutach nie ma słów (sylab pod nutami).")
     return events_to_song(best, title or os.path.splitext(os.path.basename(path))[0])
@@ -224,29 +334,56 @@ def read_musicxml(path):
         if credits:
             title = max(credits)[1]
     verse_no = {}
-    best = []
+    staves, titles = [], []
     for part in root.findall('part'):
-        events = []
-        for note in part.iter('note'):
-            e = {}
-            for ly in note.findall('lyric'):
-                num = ly.get('number') or '1'
-                if num not in verse_no:
-                    m = re.search(r'\d+', num)
-                    verse_no[num] = int(m.group()) if m else len(verse_no) + 1
-                texts = [t.text or '' for t in ly.findall('text')]
-                syl = "".join(texts).strip()      # <elision> łączy kilka sylab na jednej nucie
-                if not syl:
-                    continue
-                kind = (ly.findtext('syllabic') or 'single').strip()
-                e[verse_no[num]] = (syl, kind in ('single', 'end'))
-            if e:
-                events.append(e)
-        if sum(len(e) for e in events) > sum(len(e) for e in best):
-            best = events
+        events = {}
+        divisions = 1.0
+        for mi, measure in enumerate(part.findall('measure')):
+            pos, last = 0.0, 0.0
+            for el in measure:
+                if el.tag == 'attributes' and el.findtext('divisions'):
+                    divisions = float(el.findtext('divisions')) or 1.0
+                elif el.tag == 'backup':
+                    pos -= float(el.findtext('duration') or 0)
+                elif el.tag == 'forward':
+                    pos += float(el.findtext('duration') or 0)
+                elif el.tag == 'direction':
+                    for w in el.iter('words'):
+                        t = _title_text(w.text)
+                        if t:
+                            titles.append(((mi, round(pos / divisions, 4)), t))
+                elif el.tag == 'note':
+                    d = float(el.findtext('duration') or 0)
+                    if el.find('chord') is not None:
+                        start = pos - last
+                    else:
+                        start, last = pos, d
+                        pos += d
+                    e = _musicxml_lyrics(el, verse_no)
+                    if e and (mi, round(start / divisions, 4)) not in events:
+                        events[(mi, round(start / divisions, 4))] = e
+        staves.append(events)
+    best = _merge_staves([st for st in staves if st], titles)
     if not best:
         raise RuntimeError("W nutach nie ma słów (sylab pod nutami).")
     return events_to_song(best, title or os.path.splitext(os.path.basename(path))[0])
+
+
+def _musicxml_lyrics(note, verse_no):
+    """Sylaby zwrotek jednej nuty MusicXML: {nr_zwrotki: (sylaba, koniec_słowa)}."""
+    e = {}
+    for ly in note.findall('lyric'):
+        num = ly.get('number') or '1'
+        if num not in verse_no:
+            m = re.search(r'\d+', num)
+            verse_no[num] = int(m.group()) if m else len(verse_no) + 1
+        texts = [t.text or '' for t in ly.findall('text')]
+        syl = "".join(texts).strip()      # <elision> łączy kilka sylab na jednej nucie
+        if not syl:
+            continue
+        kind = (ly.findtext('syllabic') or 'single').strip()
+        e[verse_no[num]] = (syl, kind in ('single', 'end'))
+    return e
 
 
 # ---------------------------------------------------------------------

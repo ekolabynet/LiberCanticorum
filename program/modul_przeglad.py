@@ -65,7 +65,17 @@ class SplitDialog(QDialog):
         self.tree.setColumnWidth(1, 240)
         lay.addWidget(self.tree, 1)
         self.info = QLabel()
-        lay.addWidget(self.info)
+        row = QHBoxLayout()
+        b_all = QPushButton("Każdy fragment osobno")
+        b_all.setToolTip("Np. zbiór refrenów psalmów albo aklamacji – każdy slajd / zwrotka to osobna pozycja")
+        b_all.clicked.connect(lambda: self._set_all(True))
+        b_none = QPushButton("Odznacz wszystkie")
+        b_none.clicked.connect(lambda: self._set_all(False))
+        row.addWidget(b_all)
+        row.addWidget(b_none)
+        row.addStretch(1)
+        row.addWidget(self.info)
+        lay.addLayout(row)
         bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
         bb.button(QDialogButtonBox.Ok).setText("Rozdziel")
         bb.accepted.connect(self.accept)
@@ -91,6 +101,13 @@ class SplitDialog(QDialog):
             return True                                  # slajd z samym tytułem przed zwrotką „1.”
         return bool(re.match(r"^\s*1\s*[.)]", lines[0] if lines else "")) and \
             any(re.match(r"^\s*[2-9]\s*[.)]", (u[1] or [""])[0]) for u in self.units[:i])
+
+    def _set_all(self, state):
+        self.tree.blockSignals(True)
+        for i in range(1, self.tree.topLevelItemCount()):
+            self.tree.topLevelItem(i).setCheckState(0, Qt.Checked if state else Qt.Unchecked)
+        self.tree.blockSignals(False)
+        self._sync()
 
     def _sync(self, *_):
         self.tree.blockSignals(True)
@@ -384,6 +401,8 @@ class ReviewDialog(QDialog):
             txt += "\n\n[szkic słów z OCR]\n" + s['szkic']
         if s.get('strony'):
             txt += "\n[nuty] strony " + ", ".join(str(p + 1) for p in s['strony'])
+        if s.get('_materialy'):
+            txt += "\n\n[materiały w paczce]\n  " + "\n  ".join(s['_materialy'])
         act, target = self.actions[i]
         if act == MERGE and self.get_fn:
             b = self.get_fn(target)

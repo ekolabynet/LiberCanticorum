@@ -400,6 +400,83 @@ def set_staves_visibility(name, data, visible):
     return buf.getvalue()
 
 
+KEY_MAJOR = {-7: 'Ces', -6: 'Ges', -5: 'Des', -4: 'As', -3: 'Es', -2: 'B', -1: 'F', 0: 'C', 1: 'G', 2: 'D', 3: 'A', 4: 'E',
+             5: 'H', 6: 'Fis', 7: 'Cis'}
+KEY_MINOR = {-7: 'as', -6: 'es', -5: 'b', -4: 'f', -3: 'c', -2: 'g', -1: 'd', 0: 'a', 1: 'e', 2: 'h', 3: 'fis', 4: 'cis',
+             5: 'gis', 6: 'dis', 7: 'ais'}
+
+
+def key_name(fifths, minor=False):
+    """Nazwa tonacji po polsku (notacja niemiecka): 2 → „D-dur”, (−1, moll) → „d-moll”."""
+    f = max(-7, min(7, fifths))
+    return f"{KEY_MINOR[f]}-moll" if minor else f"{KEY_MAJOR[f]}-dur"
+
+
+def score_key(name, data, midi=None):
+    """Tonacja z pliku nut (MuseScore / MusicXML): (liczba znaków −7…7, moll?) albo None.
+    Gdy plik nie mówi, czy dur czy moll – rozstrzyga najniższy dźwięk ostatniego akordu z MIDI (jeśli jest)."""
+    low = name.lower()
+    xml = None
+    try:
+        if low.endswith(('.mscz', '.mscx')):
+            xml, _ = _mscx_of(name, data)
+        elif low.endswith(('.musicxml', '.xml')):
+            xml = data.decode('utf-8', 'replace')
+        elif low.endswith('.mxl'):
+            with zipfile.ZipFile(io.BytesIO(data)) as z:
+                inner = [n for n in z.namelist() if n.lower().endswith(('.xml', '.musicxml'))
+                         and not n.upper().startswith('META-INF')]
+                xml = z.read(inner[0]).decode('utf-8', 'replace') if inner else None
+    except Exception:
+        xml = None
+    if not xml:
+        return None
+    fifths, mode = None, None
+    if low.endswith(('.mscz', '.mscx')):
+        m = re.search(r"<KeySig\b[^>]*>(.*?)</KeySig>", xml, re.S)
+        if m:
+            k = re.search(r"<(?:concertKey|accidental|actualKey)>(-?\d+)<", m.group(1))
+            fifths = int(k.group(1)) if k else 0
+            md = re.search(r"<mode>(\w+)</mode>", m.group(1))
+            mode = md.group(1).lower() if md else None
+        elif re.search(r"<Chord\b", xml):
+            fifths = 0                                      # brak znaku przykluczowego = C-dur / a-moll
+    else:
+        m = re.search(r"<key\b[^>]*>(.*?)</key>", xml, re.S)
+        if m:
+            k = re.search(r"<fifths>(-?\d+)</fifths>", m.group(1))
+            fifths = int(k.group(1)) if k else 0
+            md = re.search(r"<mode>(\w+)</mode>", m.group(1))
+            mode = md.group(1).lower() if md else None
+    if fifths is None:
+        return None
+    if mode in ('minor', 'aeolian'):
+        return fifths, True
+    if mode in ('major', 'ionian'):
+        return fifths, False
+    minor = False
+    if midi:
+        try:
+            voices, _ = load_midi(midi)
+            notes = [n for v in voices if not v.chords for n in v.notes]
+            if notes:
+                end = max(n[0] for n in notes)
+                last = [n for n in notes if n[0] + n[1] >= end - 0.05]
+                pc = min(n[2] for n in last) % 12
+                major_pc = (fifths * 7) % 12
+                minor = pc == (major_pc + 9) % 12
+        except Exception:
+            pass
+    return fifths, minor
+
+
+def transposed_key(key, k):
+    """Tonacja po transpozycji o k półtonów (jak w transpose_score)."""
+    if key is None:
+        return None
+    return _norm_key(key[0] + 7 * k) if k else key[0], key[1]
+
+
 def _norm_key(f):
     """Tonacja w zakresie −6…5 (Ges-dur zamiast Fis-dur, bez 7 znaków)."""
     return (f + 6) % 12 - 6
@@ -1569,7 +1646,7 @@ def midi_bpm(data):
                 tick += msg.time
                 if msg.type == 'set_tempo':
                     tempos.append((tick, msg.tempo))
-        tempos.sort()
+        tempos.sort(key=lambda x: x[0])
         if not tempos:
             return 120.0, False
         return 60_000_000 / tempos[0][1], len({t for _, t in tempos}) > 1
@@ -1588,9 +1665,9 @@ def midi_timing(data):
             tick += msg.time
             if msg.type == 'set_tempo':
                 tempos.append((tick, msg.tempo))
-            elif msg.type == 'note_on' and msg.velocity > 0 and getattr(msg, 'channel', 0) != 9:
+            elif msg.type == 'note_on' and msg.velocity > 0:      # z perkusją: w nutach też ma swoje pozycje
                 onsets.add(tick)
-    tempos.sort()
+    tempos.sort(key=lambda x: x[0])                      # stabilnie: tempo z pliku w ticku 0 zastępuje domyślne 120
     tpb = mid.ticks_per_beat
     pts, ms = [], 0.0                                   # punkty załamania: (tick, ms, us/ćwierćnutę)
     last_tick, cur = 0, 500000
@@ -1887,12 +1964,18 @@ class _ScoreCanvas(QWidget):
         p = QPainter(self)
         p.fillRect(e.rect(), QColor(106, 106, 106))
         x0 = o._x0()
+        st = getattr(o, 'sketch', None)
         for i, (top, pm) in enumerate(o._layout()):
             if top + pm.height() < e.rect().top() or top > e.rect().bottom():
                 continue
             p.drawPixmap(int(x0), int(top), pm)
             p.setPen(QColor(230, 230, 230))
             p.drawText(QRectF(x0 + pm.width() + 6, top, 60, 20), Qt.AlignLeft, str(i + 1))
+            if st is not None and st.visible:                 # szkic na tej stronie (modul_szkic)
+                import modul_szkic as SK
+                sid, name = o.sketch_key()
+                items = list(st.items(sid, name, i)) + (o.sk_input.drawing(i) if o.sk_input else [])
+                SK.paint(p, items, QRectF(int(x0), int(top), pm.width(), pm.height()))
         r = o.cursor_rect()
         if r is not None:
             p.setRenderHint(QPainter.Antialiasing)
@@ -1902,7 +1985,20 @@ class _ScoreCanvas(QWidget):
         p.end()
 
     def mousePressEvent(self, e):
-        self.o._click(e.position())
+        o = self.o
+        if o.sk_input is not None and o.sk_input.press(e.position()):
+            return
+        o._click(e.position())
+
+    def mouseMoveEvent(self, e):
+        o = self.o
+        if o.sk_input is not None:
+            o.sk_input.move(e.position())
+
+    def mouseReleaseEvent(self, e):
+        o = self.o
+        if o.sk_input is not None:
+            o.sk_input.release(e.position())
 
 
 class ScoreFollow(QScrollArea):
@@ -1923,6 +2019,8 @@ class ScoreFollow(QScrollArea):
         self.setStyleSheet("QScrollArea{background:#6a6a6a;}")
         self.canvas = _ScoreCanvas(self)
         self.setWidget(self.canvas)
+        self.sketch, self.sk_input = None, None
+        self.sketch_key = lambda: (None, None)
         import pypdfium2 as pdfium
         doc = pdfium.PdfDocument(pdf)
         self.page_pts = [(doc[i].get_width(), doc[i].get_height()) for i in range(len(doc))]
@@ -2011,6 +2109,20 @@ class ScoreFollow(QScrollArea):
 
     def _x0(self):
         return max(10, (self.canvas.width() - self._width()) / 2)
+
+    def set_sketch(self, store, key_fn):
+        """Szkic na nutach (modul_szkic) – ten sam co w widoku stron bez kursora."""
+        import modul_szkic as SK
+        self.sketch, self.sketch_key = store, key_fn
+        self.sk_input = SK.SketchInput(self, store, key_fn, self._page_at, self.canvas.update)
+        store.changed.connect(self.canvas.update)
+
+    def _page_at(self, pt):
+        x0 = self._x0()
+        for i, (top, pm) in enumerate(self._layout()):
+            if top - self.GAP / 2 <= pt.y() <= top + pm.height() + self.GAP / 2:
+                return i, QRectF(int(x0), int(top), pm.width(), pm.height())
+        return None
 
     def set_zoom(self, z):
         self.zoom = max(0.2, min(3.0, z))
@@ -2473,7 +2585,7 @@ class MidiPlayerDialog(QDialog):
             self.instr.addItem(label, key)
         idx = self.instr.findData(cur)
         if idx < 0:
-            idx = self.instr.findData("sf:0:52" if self.sf else "wb:proste")
+            idx = self.instr.findData("sf:0:52" if self.sf else "wb:aa")
         self.instr.setCurrentIndex(max(0, idx))
         self.instr.blockSignals(False)
 

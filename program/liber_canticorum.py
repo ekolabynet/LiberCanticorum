@@ -25,6 +25,7 @@ Zależności: PySide6-Essentials (wymagane); python-pptx, python-docx, pypdf, mi
 sounddevice (poszczególne funkcje); PySide6-Addons (opcjonalnie: odtwarzacz YouTube w oknie).
 """
 
+import collections
 import datetime
 import html as H
 
@@ -42,23 +43,30 @@ import zipfile
 from dataclasses import dataclass
 from html.parser import HTMLParser
 
+import io
 import tempfile
+import time
 import threading
 
-from PySide6.QtCore import Qt, QEvent, QKeyCombination, QRectF, QSizeF, QMarginsF, QTimer, Signal, QSettings, QSize, QUrl, QStringListModel
-from PySide6.QtGui import (QAction, QColor, QDesktopServices, QFont, QGuiApplication, QIcon, QImage,
-                           QKeySequence, QPainter, QPageSize, QPdfWriter, QPixmap, QTextBlockFormat,
+import modul_akordy as AK
+
+from PySide6.QtCore import Qt, QDate, QEvent, QKeyCombination, QRectF, QSizeF, QMarginsF, QTimer, Signal, QSettings, QSize, QUrl, QStringListModel
+from PySide6.QtGui import (QAction, QColor, QPen, QDesktopServices, QFont, QGuiApplication, QIcon, QImage,
+                           QKeySequence, QPainter, QShortcut, QPageSize, QPdfWriter, QPixmap, QTextBlockFormat,
                            QTextCharFormat, QTextCursor, QTextDocument, QTextOption)
 from PySide6.QtWidgets import (QApplication, QCheckBox, QColorDialog, QComboBox, QCompleter, QDialog,
                                QDialogButtonBox, QDoubleSpinBox, QFileDialog, QFontComboBox,
                                QFormLayout, QGridLayout, QGroupBox, QHBoxLayout, QInputDialog,
-                               QLabel, QLineEdit, QListWidget, QListWidgetItem, QMainWindow,
-                               QMessageBox, QToolButton, QPlainTextEdit, QPushButton, QRadioButton, QSpinBox, QSplitter, QTabWidget, QTextBrowser,
+                               QLabel, QLineEdit, QListWidget, QListWidgetItem, QMainWindow, QMenu,
+                               QMessageBox, QProgressBar, QScrollArea, QFrame, QToolButton, QSizePolicy, QPlainTextEdit, QPushButton, QRadioButton, QSpinBox, QSplitter, QTabWidget, QTextBrowser,
                                QToolBar, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget, QAbstractItemView)
 
 APP_NAME = "Liber Canticorum"
 APP_MOTTO = "wolny śpiewnik liturgiczny dla muzyków, chórów i wspólnot Kościoła"
-VERSION = "0.35.0"
+VERSION = "0.64.5"
+# Linie wydań: parzysta druga liczba (0.64, 0.66…) – wersja stabilna, tylko poprawki błędów;
+# nieparzysta (0.65, 0.67…) – wersja rozwojowa z nowymi funkcjami do wypróbowania.
+VERSION_LINE = "stabilna" if int(VERSION.split(".")[1]) % 2 == 0 else "rozwojowa"
 GITHUB_URL = "https://github.com/ekolabynet/LiberCanticorum"
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
 BG_DIR = os.path.join(APP_DIR, "tla")
@@ -183,10 +191,18 @@ MASS_PARTS = [("Przed mszą", True), ("Wejście", True), ("Kyrie", False), ("Glo
               ("Komunia", True), ("Uwielbienie", True), ("Wyjście", True), ("Po mszy", True)]
 DEFAULT_MASS_PARTS = list(MASS_PARTS)
 MASS_MULTI = dict(MASS_PARTS)
+MASS_MULTI["Psalm"] = MASS_MULTI["Alleluja"] = True     # melodia + tekst psalmu / aklamacji z dnia
+def _diag(text):
+    """Wpis do dziennika diagnostyki zawieszeń (gdy jest włączona)."""
+    md = sys.modules.get("modul_diagnostyka")
+    if md:
+        md.note(text)
+
+
 FREE_PART = "Utwory"                         # zestaw bez okazji (koncert, próba, nabożeństwo): jedna lista
 MASS_MULTI[FREE_PART] = True
 ORDINARY = ("Kyrie", "Gloria", "Sanctus", "Agnus Dei")
-NOTE_FIELDS = (("wykonawca", "Wykonawca"), ("tonacja", "Tonacja"), ("uwagi", "Uwagi"),
+NOTE_FIELDS = (("aranzacja", "Aranżacja"), ("wykonawca", "Wykonawca"), ("tonacja", "Tonacja"), ("uwagi", "Uwagi"),
                ("zwroc", "Na co zwrócić uwagę"))
 
 
@@ -234,6 +250,9 @@ def apply_mass_parts(parts):
     MASS_MULTI.update(dict(DEFAULT_MASS_PARTS))
     MASS_MULTI.update(dict(parts))
     MASS_MULTI[FREE_PART] = True
+    for p_ in ("Psalm", "Alleluja"):                       # melodia + tekst z dnia
+        if p_ in MASS_MULTI:
+            MASS_MULTI[p_] = True
 
 
 def load_mass_parts():
@@ -277,10 +296,30 @@ def guess_mass_part(song):
 
 
 SCORE_EXT = ('.mscz', '.mscx', '.musicxml', '.mxl', '.xml')     # pliki MuseScore / MusicXML
+ARR_EXT = SCORE_EXT + ('.pdf', '.mid', '.midi', '.kar', '.png', '.jpg', '.jpeg')   # pliki, które są „nutami” aranżacji
+
+
+def arrangements(db, sid):
+    """Aranżacje pieśni: pliki nut o tej samej nazwie (X.mscz, X.pdf, X.mid, X.mp3…) to jedna aranżacja.
+    [(klucz = nazwa bez rozszerzenia, etykieta, [załączniki])] – tylko grupy, w których są nuty."""
+    groups = {}
+    for a in db.attachments(sid) if sid else []:
+        stem = os.path.splitext(a['name'])[0]
+        groups.setdefault(stem, []).append(a)
+    out = []
+    for stem, atts in groups.items():
+        if not any(a['name'].lower().endswith(ARR_EXT) for a in atts):
+            continue
+        opis = next((a['opis'] for a in atts if a['opis']), "")
+        exts = ", ".join(sorted({os.path.splitext(a['name'])[1].lstrip('.').lower() for a in atts}))
+        out.append((stem, (f"{opis} – " if opis else "") + f"{stem} ({exts})", atts))
+    out.sort(key=lambda g: (not any(a['name'].lower().endswith(SCORE_EXT) for a in g[2]), g[0].lower()))
+    return out
 ATTACH_KINDS = {'.pdf': 'Nuty PDF', '.mscz': 'MuseScore', '.mscx': 'MuseScore', '.musicxml': 'MusicXML',
                 '.mxl': 'MusicXML', '.xml': 'MusicXML', '.mid': 'MIDI', '.midi': 'MIDI', '.kar': 'MIDI',
                 '.mp3': 'Nagranie', '.ogg': 'Nagranie', '.wav': 'Nagranie', '.flac': 'Nagranie', '.m4a': 'Nagranie',
-                '.png': 'Obraz', '.jpg': 'Obraz', '.jpeg': 'Obraz'}
+                '.png': 'Obraz', '.jpg': 'Obraz', '.jpeg': 'Obraz', '.mp4': 'Film', '.webm': 'Film', '.mkv': 'Film',
+                '.mov': 'Film', '.opus': 'Nagranie', '.oga': 'Nagranie', '.docx': 'Dokument', '.odt': 'Dokument'}
 
 DEFAULT_CFG = {
     'format': '16:9', 'refren_osobno': False, 'powtarzaj_refren': True, 'refren_na_koncu': False,
@@ -289,8 +328,33 @@ DEFAULT_CFG = {
     'max_font': 80, 'font': 'Arial',
     'kolor_tekstu': '#ffffff', 'kolor_refrenu': '#ffff99', 'kolor_tla': '#000000',
     'tlo': '', 'przyciemnienie': 25, 'cien': True, 'margines_x': 7, 'margines_y': 5,
-    'wersaliki': False,
+    'wersaliki': False, 'tytuly_czesci': True, 'kolor_lit': '',
 }
+
+# kolory liturgiczne na slajdach: (ramka, ciemne tło gdy brak obrazu tła)
+LIT_COLORS = {'fioletowy': ("#7B3FA8", "#24123A"), 'bialy': ("#F2EAD2", "#2E2818"), 'zielony': ("#3E8C49", "#0F2A14"),
+              'czerwony': ("#C0213A", "#3A0A12"), 'rozowy': ("#D06A98", "#3A1628"), 'niebieski': ("#3C6DBA", "#0F1F3A"),
+              'czarny': ("#A4A6AE", "#050506"), 'zloty': ("#D4AF4A", "#2B220C")}
+LIT_NAMES = [('', "bez koloru liturgicznego"), ('auto', "kolor okresu (z daty zestawu)"), ('fioletowy', "fioletowy"),
+             ('bialy', "biały"), ('zielony', "zielony"), ('czerwony', "czerwony"), ('rozowy', "różowy"),
+             ('niebieski', "niebieski (maryjny)"), ('zloty', "złoty (uroczystości)"), ('czarny', "czarny (żałobny)")]
+LIT_DATE = [None]                              # data zestawu (dla „kolor okresu”); None = dziś
+LIT_OVERRIDE = ['auto']                        # kolor dla wszystkich slajdów (Pokaz → Kolor liturgiczny); None = z pieśni
+LIT_LEVEL = ['akcent']                         # akcent = delikatna kreska; ramka = ramka ze złotą linią; tlo = + tło w kolorze
+LIT_LEVELS = [('akcent', "delikatna kreska (domyślnie)"), ('ramka', "ramka ze złotą linią"),
+              ('tlo', "ramka i tło w kolorze liturgicznym")]
+
+
+def lit_color_key(name):
+    if name != 'auto':
+        return name if name in LIT_COLORS else ''
+    try:
+        import modul_widoki
+        th = modul_widoki.liturgical_theme(LIT_DATE[0])
+    except Exception:
+        return ''
+    return {'fiolet': 'fioletowy', 'biel_zloto': 'bialy', 'zielony': 'zielony', 'czerwony': 'czerwony',
+            'rozowy': 'rozowy'}.get(th, '')
 
 # =====================================================================
 # 1. TEKST: normalizacja, rozbiór pieśni, przygotowanie bloków
@@ -312,7 +376,7 @@ def sanitize_name(name):
 
 RE_REF = re.compile(r'^(?:ref(?:ren)?\s*\.?\s*:?|r\s*[.:])\s*(.*)$', re.I)
 RE_NUM = re.compile(r'^(\d{1,2})\s*[.)]\s*(.*)$')
-RE_META = re.compile(r'^(?:\(.*\)|\[.*\]|[\w.]{1,10}\s*(?:pol\.)?\s*:\s.*|(?:sł|muz|tekst|melodia|t|m)\.?\s*:.*)$', re.I)
+RE_META = re.compile(r'^(?:\(.*\)|\[[^\]]*(?::|sł\.|muz\.)[^\]]*\]|[\w.]{1,10}\s*(?:pol\.)?\s*:\s.*|(?:sł|muz|tekst|melodia|t|m)\.?\s*:.*)$', re.I)
 
 
 def tidy_line(line):
@@ -394,12 +458,15 @@ def parse_song_text(text, first_line_is_title=True, title=""):
     else:
         notes += [b.replace("\n", " ") for b in pre_blocks]
 
+    # zwrotki zaczynające się tytułem części ([Ikos 1 – solo]) – bez automatycznych numerów
+    titled = bool(verses) and all(v and re.fullmatch(r'\[[^\[\]]+\]', v[0].strip()) and AK.is_part_title(v[0].strip()[1:-1])
+                                  for v in verses)
     ref_txt = "\n".join(ref).replace(" * ", "\n").replace("*", "").strip()
     zw_txt = "\n\n".join("\n".join(v) for v in verses).strip()
     if not title:
         title = clean_title((ref + [l for v in verses for l in v] + ["Bez tytułu"])[0])[:60]
     return {'title': title, 'refren': ref_txt, 'zwrotki_raw': zw_txt, 'uwagi': " | ".join(notes),
-            'config': dict(DEFAULT_CFG, numeruj=numbered or len(verses) > 1)}
+            'config': dict(DEFAULT_CFG, numeruj=numbered or (len(verses) > 1 and not titled))}
 
 
 def clean_refren_text(text):
@@ -410,9 +477,14 @@ def smart_punctuate_lines(text_block):
     lines = [l.strip() for l in text_block.splitlines() if l.strip()]
     out = []
     for i, line in enumerate(lines):
-        if not line.endswith(('.', ',', ';', ':', '!', '?', '-', '–')):
-            line += '.' if i == len(lines) - 1 else ','
-        out.append(line)
+        # tytuły części na końcu wiersza ([Ikos 1]) – interpunkcja przed nimi; wiersz z samym tytułem bez zmian
+        m = re.match(r'^(.*?)((?:\s*\[[^\[\]]+\])*)$', line)
+        core, tail = m.group(1).rstrip(), m.group(2)
+        if tail and not all(AK.is_part_title(x) for x in re.findall(r'\[([^\]]+)\]', tail)):
+            core, tail = line, ''
+        if core and not core.endswith(('.', ',', ';', ':', '!', '?', '-', '–')):
+            core += '.' if i == len(lines) - 1 else ','
+        out.append(core + tail)
     return out
 
 
@@ -424,6 +496,13 @@ def process_verses(raw_text, auto_punctuate=True, reflow=True):
         lines = smart_punctuate_lines(block) if auto_punctuate else [l.strip() for l in block.splitlines() if l.strip()]
         result.append(" ".join(lines) if reflow else "\n".join(lines))
     return result
+
+
+SONG_EXTRA_CFG = ('aranzacja',)                       # ustawienia pieśni spoza okna wyglądu slajdów
+
+
+def preferred_arrangement(song):
+    return ((song or {}).get('config') or {}).get('aranzacja') or ""
 
 
 def song_cfg(song):
@@ -439,6 +518,10 @@ def song_slide_items(song):
     if cfg['numeruj']:
         verses = [v if re.match(r'^\d+\.', v) else f"{i + 1}. {v}" for i, v in enumerate(verses)]
     ref = clean_refren_text(song.get('refren', ''))
+    if not cfg.get('tytuly_czesci', True):           # tytuły części ([Kondakion]) wyłączone – usuń z tekstu slajdów
+        verses = [AK.strip_part_titles(v) for v in verses]
+        verses = [v for v in verses if v.strip()]
+        ref = AK.strip_part_titles(ref)
     if ref:
         rl = smart_punctuate_lines(ref) if cfg['auto_interpunkcja'] else [l.strip() for l in ref.splitlines() if l.strip()]
         ref = " ".join(rl) if cfg['reflow'] else "\n".join(rl)
@@ -462,6 +545,7 @@ def song_slide_items(song):
 # 2. UKŁAD SLAJDU (Qt) – dopasowanie czcionki, rysowanie
 # =====================================================================
 
+TITLE_SCALE = 0.5          # tytuł części względem wielkości słów
 H_LOGICAL = 1080           # współrzędne logiczne slajdu; 1 px = 0,5 pt w PPTX
 
 
@@ -500,20 +584,35 @@ def make_doc(items, px, cfg, width):
     opt = QTextOption(Qt.AlignHCenter)
     opt.setWrapMode(QTextOption.WordWrap)
     doc.setDefaultTextOption(opt)
+    tfont = QFont(cfg['font'])                      # tytuł części: mniejsza, zwykła kursywa nad słowami
+    tfont.setPixelSize(max(1, int(px * TITLE_SCALE)))
+    tfont.setItalic(True)
     cur = QTextCursor(doc)
+    first = True
     for i, (kind, text) in enumerate(items):
-        bf = QTextBlockFormat()
-        bf.setAlignment(Qt.AlignHCenter)
-        bf.setBottomMargin(px * 0.45 if i < len(items) - 1 else 0)
-        cf = QTextCharFormat()
-        cf.setFont(font)
-        cf.setForeground(QColor(cfg['kolor_refrenu'] if kind == 'ref' else cfg['kolor_tekstu']))
-        if i == 0:
-            cur.setBlockFormat(bf)
-            cur.setBlockCharFormat(cf)
-        else:
-            cur.insertBlock(bf, cf)
-        cur.insertText(text.replace('\n', ' '), cf)
+        color = QColor(cfg['kolor_refrenu'] if kind == 'ref' else cfg['kolor_tekstu'])
+        blocks = AK.part_blocks(text) or [(False, "")]
+        for j, (is_t, chunk) in enumerate(blocks):
+            bf = QTextBlockFormat()
+            bf.setAlignment(Qt.AlignHCenter)
+            if is_t:
+                bf.setTopMargin(px * 0.25 if j else 0)
+                bf.setBottomMargin(px * 0.04)
+            else:
+                bf.setBottomMargin(px * 0.45 if j == len(blocks) - 1 and i < len(items) - 1 else 0)
+            cf = QTextCharFormat()
+            cf.setFont(tfont if is_t else font)
+            c = QColor(color)
+            if is_t:
+                c.setAlpha(215)
+            cf.setForeground(c)
+            if first:
+                cur.setBlockFormat(bf)
+                cur.setBlockCharFormat(cf)
+                first = False
+            else:
+                cur.insertBlock(bf, cf)
+            cur.insertText(" ".join(chunk.split()) if is_t else chunk.replace('\n', '\u2028'), cf)
     doc.setTextWidth(width)
     return doc
 
@@ -545,7 +644,7 @@ def build_song_deck(song):
     if not all_items:
         return [], 0
     if cfg.get('wersaliki'):                        # cały tekst slajdów WIELKIMI LITERAMI (tekst w bazie bez zmian)
-        all_items = [[(k, t.upper()) for k, t in it] for it in all_items]
+        all_items = [[(k, AK.upper_keep_titles(t)) for k, t in it] for it in all_items]
     if cfg['auto_size']:
         sizes = [fit_px(it, cfg, W, H) for it in all_items]
         if cfg['jednolity_rozmiar']:
@@ -647,7 +746,15 @@ def background_is_light(slide):
 
 def paint_background(p, slide, rect):
     p.fillRect(rect, QColor(slide.cfg['kolor_tla']))
+    lit = lit_color_key(LIT_OVERRIDE[0] if LIT_OVERRIDE[0] is not None else slide.cfg.get('kolor_lit', ''))
+    level = LIT_LEVEL[0]
     img = background_image(slide)
+    if lit and level == 'tlo' and img is None and not is_light_color(slide.cfg['kolor_tla']):   # ciemne tło w kolorze
+        from PySide6.QtGui import QLinearGradient
+        g = QLinearGradient(rect.topLeft(), rect.bottomLeft())
+        g.setColorAt(0.0, QColor(LIT_COLORS[lit][1]))
+        g.setColorAt(1.0, QColor(LIT_COLORS[lit][1]).darker(170))
+        p.fillRect(rect, g)
     if img is not None:
         # "cover": wypełnij cały slajd, przytnij nadmiar
         sc = max(rect.width() / img.width(), rect.height() / img.height())
@@ -659,6 +766,33 @@ def paint_background(p, slide, rect):
             veil = QColor('#f6eed9') if background_is_light(slide) else QColor(0, 0, 0)
             veil.setAlpha(int(255 * dim / 100))
             p.fillRect(rect, veil)
+        if lit and level == 'tlo':                  # delikatny welon w kolorze liturgicznym na obrazie tła
+            v = QColor(LIT_COLORS[lit][1])
+            v.setAlpha(70)
+            p.fillRect(rect, v)
+    if lit and level == 'akcent':                   # delikatna kreska: cienkie obramowanie w kolorze liturgicznym
+        col, h = QColor(LIT_COLORS[lit][0]), rect.height()
+        col.setAlpha(210)
+        ins = h * 0.03
+        p.save()
+        p.setRenderHint(QPainter.Antialiasing)
+        p.setBrush(Qt.NoBrush)
+        p.setPen(QPen(col, max(1.2, h * 0.005)))
+        p.drawRoundedRect(rect.adjusted(ins, ins, -ins, -ins), h * 0.01, h * 0.01)
+        p.restore()
+    elif lit:                                       # ramka w kolorze liturgicznym ze złotą linią
+        col, h = QColor(LIT_COLORS[lit][0]), rect.height()
+        bw = max(2.0, h * 0.018)
+        ins = h * 0.022
+        p.save()
+        p.setRenderHint(QPainter.Antialiasing)
+        p.setBrush(Qt.NoBrush)
+        p.setPen(QPen(col, bw))
+        p.drawRect(rect.adjusted(ins, ins, -ins, -ins))
+        p.setPen(QPen(QColor("#D4AF4A") if lit != 'zloty' else QColor("#FFF4D0"), max(1.0, h * 0.004)))
+        gi = ins + bw * 0.9
+        p.drawRect(rect.adjusted(gi, gi, -gi, -gi))
+        p.restore()
 
 
 def shadow_doc(slide, light=False):
@@ -676,6 +810,13 @@ def shadow_doc(slide, light=False):
 def paint_slide(p, slide, target, black=False, clean=False):
     """Rysuje slajd w prostokącie target (zachowuje proporcje, czarne pasy).
     black – cały ekran czarny; clean – samo tło bez tekstu."""
+    for _ in paint_slide_steps(p, slide, target, black, clean):
+        pass
+
+
+def paint_slide_steps(p, slide, target, black=False, clean=False):
+    """Jak paint_slide, ale krokami (generator): tło, każda warstwa cienia / poświaty, tekst. Pokaz rysuje tak
+    następne slajdy zawczasu, po kawałku, w przerwach między zdarzeniami – rzutnik nie staje."""
     p.save()
     p.setRenderHint(QPainter.Antialiasing)
     p.setRenderHint(QPainter.TextAntialiasing)
@@ -688,6 +829,7 @@ def paint_slide(p, slide, target, black=False, clean=False):
     w, h = slide.W * s, slide.H * s
     x0, y0 = target.x() + (target.width() - w) / 2, target.y() + (target.height() - h) / 2
     paint_background(p, slide, QRectF(x0, y0, w, h))
+    yield
     if slide.doc is not None and not clean:
         p.translate(x0, y0)
         p.scale(s, s)
@@ -698,13 +840,8 @@ def paint_slide(p, slide, target, black=False, clean=False):
                 p.translate(off, off)
                 shadow_doc(slide).drawContents(p)
                 p.translate(-off, -off)
-            else:                                                   # ciemny tekst: jasna poświata dookoła
-                off = max(1.5, slide.px * 0.035)
-                halo = shadow_doc(slide, light=True)
-                for dx, dy in ((off, 0), (-off, 0), (0, off), (0, -off), (off, off), (-off, -off), (off, -off), (-off, off)):
-                    p.translate(dx, dy)
-                    halo.drawContents(p)
-                    p.translate(-dx, -dy)
+                yield
+            # ciemny tekst: bez jasnej poświaty – była 8 dodatkowymi warstwami tekstu i zatrzymywała pokaz
         slide.doc.drawContents(p)
     p.restore()
 
@@ -801,20 +938,28 @@ def export_pptx(deck, path):
         tf.vertical_anchor = MSO_ANCHOR.MIDDLE
         tf.margin_left = tf.margin_right = tf.margin_top = tf.margin_bottom = 0
         pt = s.px * 0.5 * 0.97                     # mały zapas na różnice w renderowaniu
+        first = True
         for j, (kind, text) in enumerate(s.items):
-            par = tf.paragraphs[0] if j == 0 else tf.add_paragraph()
-            par.alignment = PP_ALIGN.CENTER
-            if j < len(s.items) - 1:
-                par.space_after = Pt(pt * 0.45)
-            for li, line in enumerate(text.split('\n')):
-                if li:
-                    par.add_line_break()
-                r = par.add_run()
-                r.text = line
-                r.font.size = Pt(pt)
-                r.font.bold = True
-                r.font.name = s.cfg['font']
-                r.font.color.rgb = rgb(s.cfg['kolor_refrenu'] if kind == 'ref' else s.cfg['kolor_tekstu'])
+            blocks = AK.part_blocks(text) or [(False, "")]
+            for bi, (is_t, chunk) in enumerate(blocks):
+                par = tf.paragraphs[0] if first else tf.add_paragraph()
+                first = False
+                par.alignment = PP_ALIGN.CENTER
+                if is_t:
+                    if bi:
+                        par.space_before = Pt(pt * 0.25)
+                elif bi == len(blocks) - 1 and j < len(s.items) - 1:
+                    par.space_after = Pt(pt * 0.45)
+                for li, line in enumerate([" ".join(chunk.split())] if is_t else chunk.split('\n')):
+                    if li:
+                        par.add_line_break()
+                    r = par.add_run()
+                    r.text = line
+                    r.font.size = Pt(pt * TITLE_SCALE if is_t else pt)
+                    r.font.bold = not is_t
+                    r.font.italic = is_t
+                    r.font.name = s.cfg['font']
+                    r.font.color.rgb = rgb(s.cfg['kolor_refrenu'] if kind == 'ref' else s.cfg['kolor_tekstu'])
     prs.save(path)
     for f in bg_cache.values():
         try:
@@ -929,6 +1074,27 @@ MASS_ORDER = [('part', "Przed mszą"), ('part', "Wejście"), ('lit', 'ant_wej'),
 PART_LABEL = {"Psalm": "Psalm responsoryjny – melodia", "Alleluja": "Aklamacja przed Ewangelią – melodia"}
 
 
+def _ui(text):
+    """Napis w języku interfejsu (dla plików z eksportu: etykiety „Refren”, „Zwrotka”)."""
+    try:
+        import modul_i18n
+        return modul_i18n.tr(text) or text
+    except Exception:
+        return text
+
+
+def _ui_t(template, **kw):
+    """Wzorzec z miejscami {a}, {b}… w języku interfejsu, z podstawionymi wartościami."""
+    try:
+        import modul_i18n
+        t = modul_i18n.tr_template(template) or template
+    except Exception:
+        t = template
+    for k, v in kw.items():
+        t = t.replace("{" + k + "}", str(v))
+    return t
+
+
 def song_blocks(song):
     """Pieśń → [(etykieta, [wersy])]: refren, zwrotki, przypomnienia „(Refren)”."""
     out = []
@@ -936,18 +1102,18 @@ def song_blocks(song):
     ref = clean_refren_text(song.get('refren', ''))
     ref_lines = [l.strip() for l in ref.splitlines() if l.strip()]
     if ref_lines:
-        out.append(("Refren:", ref_lines))
+        out.append((_ui("Refren:"), ref_lines))
     verses = process_verses(song.get('zwrotki_raw', ''), auto_punctuate=False, reflow=False)
     for i, v in enumerate(verses):
         vl = v.split('\n')
         m = re.match(r'^(\d+)\.\s*(.*)$', vl[0])
         if m:
-            label, vl[0] = f"Zwrotka {m.group(1)}:", m.group(2)
+            label, vl[0] = _ui(f"Zwrotka {m.group(1)}:"), m.group(2)
         else:
-            label = f"Zwrotka {i + 1}:" if len(verses) > 1 else None
+            label = _ui(f"Zwrotka {i + 1}:") if len(verses) > 1 else None
         out.append((label, [l for l in vl if l.strip()]))
         if ref_lines and cfg.get('powtarzaj_refren') and i < len(verses) - 1:
-            out.append((None, ["(Refren)"]))
+            out.append((None, [_ui("(Refren)")]))
     return out
 
 
@@ -990,7 +1156,7 @@ def export_songbook_pdf(songs, path, title="Śpiewnik", scores_fn=None, font_pt=
         if meta:
             h.append(f"<p style='color:#666'><i>{esc(meta)}</i></p>")
         for label, lines in song_blocks(song):
-            body = "<br>".join(esc(l) for l in lines)
+            body = "<br>".join(AK.lyric_line_html(l, esc, AK.QT_TITLE) for l in lines)
             if label == "Refren:":
                 h.append(f"<p style='margin-left:18px'><b>Ref.</b><br><i>{body}</i></p>")
             else:
@@ -2252,8 +2418,14 @@ class PresentWindow(SlideView):
     changed = Signal(int)
     closed = Signal()
 
+    CACHE = 8                                   # tyle gotowych obrazów slajdów trzymamy w pamięci
+
     def __init__(self, deck, start=0, screen=None):
         super().__init__(None)
+        self._frames = collections.OrderedDict()    # (slajd, czyste tło, rozmiar) -> QImage
+        self._job = None                            # slajd rysowany zawczasu (krokami)
+        self._queue = []
+        self._pre = QTimer(self, interval=1, timeout=self._prefetch_step)
         self.setWindowTitle("Pokaz – " + APP_NAME)
         self.deck, self.i = deck, max(0, min(start, len(deck) - 1))
         self.setCursor(Qt.BlankCursor)
@@ -2265,7 +2437,97 @@ class PresentWindow(SlideView):
 
     def set_deck(self, deck):
         self.deck = deck
+        self._drop_frames()
         self.show_index(min(self.i, len(deck) - 1))
+
+    # ---- gotowe obrazy slajdów: rysowane raz, następne i poprzedni – zawczasu, po kawałku
+    def _key(self, i, clean):
+        return (i, bool(clean), self.width(), self.height(), round(self.devicePixelRatioF(), 2))
+
+    def _drop_frames(self):
+        self._frames.clear()
+        self._queue = []
+        self._abort_job()
+
+    def _abort_job(self):
+        if self._job:
+            try:
+                self._job['p'].end()
+            except Exception:
+                pass
+        self._job = None
+
+    def _new_job(self, i, clean):
+        dpr = self.devicePixelRatioF()
+        w, h = max(1, self.width()), max(1, self.height())
+        img = QImage(int(w * dpr), int(h * dpr), QImage.Format_RGB32)
+        img.setDevicePixelRatio(dpr)
+        img.fill(Qt.black)
+        p = QPainter(img)
+        return {'key': self._key(i, clean), 'img': img, 'p': p,
+                'gen': paint_slide_steps(p, self.deck[i], QRectF(0, 0, w, h), False, clean)}
+
+    def _finish_job(self, job):
+        for _ in job['gen']:
+            pass
+        job['p'].end()
+        self._frames[job['key']] = job['img']
+        while len(self._frames) > self.CACHE:
+            self._frames.popitem(last=False)
+        return job['img']
+
+    def _frame(self, i, clean):
+        key = self._key(i, clean)
+        img = self._frames.get(key)
+        if img is not None:
+            self._frames.move_to_end(key)
+            return img
+        if self._job and self._job['key'] == key:          # ten slajd już się rysował zawczasu – dokończ
+            job, self._job = self._job, None
+            return self._finish_job(job)
+        return self._finish_job(self._new_job(i, clean))
+
+    def _schedule_prefetch(self):
+        if not self.deck:
+            return
+        want = [j for j in (self.i + 1, self.i - 1, self.i + 2) if 0 <= j < len(self.deck)]
+        self._queue = [j for j in want if self._key(j, self.clean) not in self._frames]
+        if self._job and self._job['key'] not in [self._key(j, self.clean) for j in self._queue]:
+            self._abort_job()
+        if self._queue or self._job:
+            QTimer.singleShot(60, self._pre.start)           # najpierw niech rzutnik pokaże bieżący slajd
+
+    def _prefetch_step(self):
+        """Jeden krok rysowania zawczasu (tło albo jedna warstwa tekstu) – zwykle kilka–kilkadziesiąt ms."""
+        if not self._job:
+            while self._queue and self._key(self._queue[0], self.clean) in self._frames:
+                self._queue.pop(0)
+            if not self._queue:
+                self._pre.stop()
+                return
+            self._job = self._new_job(self._queue.pop(0), self.clean)
+        try:
+            next(self._job['gen'])
+        except StopIteration:
+            job, self._job = self._job, None
+            job['p'].end()
+            self._frames[job['key']] = job['img']
+            while len(self._frames) > self.CACHE:
+                self._frames.popitem(last=False)
+
+    def paintEvent(self, e):
+        p = QPainter(self)
+        if self.black or self.slide is None or not self.deck or not (0 <= self.i < len(self.deck)) \
+                or self.deck[self.i] is not self.slide:
+            paint_slide(p, self.slide, QRectF(self.rect()), self.black, self.clean)
+        else:
+            p.drawImage(0, 0, self._frame(self.i, self.clean))
+        p.end()
+        self._schedule_prefetch()
+
+    def resizeEvent(self, e):
+        self._drop_frames()
+        super().resizeEvent(e)
 
     def set_clean(self, on):
         self.clean = on
@@ -2299,6 +2561,8 @@ class PresentWindow(SlideView):
                     j -= 1
                 if j == self.i and j > 0:
                     j -= 1
+                    while j > 0 and not self.deck[j].song_id:   # pomiń przerwę między pieśniami
+                        j -= 1
                     sid = self.deck[j].song_id
                     while j > 0 and self.deck[j - 1].song_id == sid:
                         j -= 1
@@ -2315,8 +2579,10 @@ class PresentWindow(SlideView):
         elif a == 'black':
             self.black = not self.black
             self.update()
+            self.changed.emit(self.i)               # podglądy (Combo, pilot) pokazują czarny ekran
         elif a == 'clean':
             self.set_clean(not self.clean)
+            self.changed.emit(self.i)
         elif a == 'end':
             self.close()
         else:
@@ -2342,6 +2608,8 @@ class PresentWindow(SlideView):
             self.do_action('next' if e.angleDelta().y() < 0 else 'prev')
 
     def closeEvent(self, e):
+        self._pre.stop()
+        self._drop_frames()
         self.closed.emit()
         super().closeEvent(e)
 
@@ -2968,14 +3236,23 @@ class MassPage(QWidget):
         self.grid.setHorizontalSpacing(18)
         sc.setWidget(self.inner)
         lay.addWidget(sc, 1)
-        bar = QHBoxLayout()
+        bar = __import__("modul_widoki").FlowLayout()                       # przyciski zawijają się, gdy okno jest wąskie
         for txt, fn, tip in (("📖 Liturgia dnia i propozycje", self._liturgy,
                               "Czytania i modlitwy z dnia Mszy oraz pasujące pieśni – jednym kliknięciem do zestawu"),
+                             ("📱 Na telefon / tablet…", lambda: self.mw.export_html('set'),
+                              "Zestaw w jednym pliku HTML na telefon i tablet (bez internetu): zestaw z uwagami, slajdy, "
+                              "nuty, akordy i próba – głosy z nut z mikserem, tempem i frazami"),
+                             ("📜 Psalm i aklamacja z dnia…", lambda: (self.mw.day_texts_to_set(), self.refresh()),
+                              "Tekst psalmu responsoryjnego i aklamacji z dnia (z internetu albo wpisany) – do zestawu, "
+                              "obok wybranej melodii"),
                              ("▶ Pokaż cały zestaw", lambda: self.mw.present_setlist(), "Pokaz slajdów wszystkich pieśni"),
                              ("📦 Materiały…", lambda: self.mw.export_package(), "Teksty, slajdy, nuty i nagrania do jednego folderu"),
+                             ("👥 Paczka dla zespołu…", lambda: self.mw.export_team_package(),
+                              "Jeden plik ZIP do wysłania scholi / chórowi: plan z tonacjami i uwagami, śpiewnik na telefon, "
+                              "nuty PDF, oryginalne pliki i nagrania, paczka .lcpak"),
                              ("💾 Zapisz zestaw", lambda: self.mw.store_set(), "Zapisuje zestaw w bazie"),
                              ("✚ Nowy zestaw", lambda: (self.mw.new_set(), self.refresh()), "Pusty zestaw"),
-                             ("📋 Plan dla muzyków", lambda: self.mw.open_plan(),
+                             ("📋 Plan występu", lambda: self.mw.open_plan(),
                               "Tabela: część, pieśń, tonacja, wykonawca, uwagi, na co zwrócić uwagę – do druku"),
                              ("✎ Części Mszy…", self.edit_parts, "Dodaj, usuń, przemianuj części; własne części; kolejność"),
                              ("⚙ Zaawansowany", lambda: self.mw._go_set_adv(), "Pełny zestaw: rodzaj, godzina, miejsce, "
@@ -3055,6 +3332,25 @@ class MassPage(QWidget):
                     sl.setStyleSheet("color: #8a7a65; font-size: 11pt;")
                     sl.setToolTip("Źródło (śpiewnik)")
                     row.addWidget(sl)
+                arrs = arrangements(mw.db, sg.get('id')) if sg.get('id') else []
+                if len(arrs) > 1:                       # kilka nut / aranżacji – wybór od razu w wierszu
+                    ac = QComboBox()
+                    ac.setProperty("i18n_no", True)
+                    ac.setToolTip("Aranżacja (które nuty) na tę Mszę – bez wyboru: preferowana aranżacja pieśni")
+                    pref = preferred_arrangement(sg)
+                    ac.addItem(_ui_t("aranżacja: preferowana ({a})", a=pref) if pref else _ui("aranżacja: pierwsze nuty"), "")
+                    for stem, label, _ in arrs:
+                        ac.addItem(stem, stem)
+                    ac.setCurrentIndex(max(0, ac.findData(notes.get('aranzacja', ''))))
+                    ac.setMaximumWidth(320)
+
+                    def arr_set(_, ac=ac, p=part, j=j):
+                        n = dict(tree.notes(p, j))
+                        n['aranzacja'] = ac.currentData() or ""
+                        tree.set_notes(p, j, n)
+                        mw.save_set()
+                    ac.activated.connect(arr_set)
+                    row.addWidget(ac)
                 nb = QPushButton("📝")
                 nb.setFixedWidth(40)
                 nb.setStyleSheet("font-size: 14pt;")
@@ -3170,6 +3466,16 @@ class MassPage(QWidget):
         d.setWindowTitle(f"Uwagi – {it.text(0)}")
         form = QFormLayout(d)
         form.addRow(QLabel(f"<b>{H.escape(part)}</b>: {H.escape(it.text(0))}"))
+        sid = it.data(0, Qt.UserRole)
+        arr = QComboBox()
+        arr.setProperty("i18n_no", True)
+        pref = preferred_arrangement(mw.db.get(sid)) if sid else ""
+        arrs = arrangements(mw.db, sid) if sid else []
+        arr.addItem(_ui_t("(preferowana: {a})", a=pref) if pref else (_ui("(pierwsze nuty)") if arrs else _ui("(brak nut)")), "")
+        for stem, label, _ in arrs:
+            arr.addItem(label, stem)
+        arr.setCurrentIndex(max(0, arr.findData(notes.get('aranzacja', ''))))
+        form.addRow("Aranżacja:", arr)
         used = []
         try:
             used = json.loads(mw.settings.value("wykonawcy", "[]") or "[]")
@@ -3205,7 +3511,8 @@ class MassPage(QWidget):
         d.resize(620, 420)
         if not d.exec():
             return
-        new = {'wykonawca': perf.currentText().strip(), 'tonacja': key.currentText().strip(),
+        new = {'aranzacja': arr.currentData() or "",
+               'wykonawca': perf.currentText().strip(), 'tonacja': key.currentText().strip(),
                'uwagi': rem.toPlainText().strip(), 'zwroc': att.toPlainText().strip()}
         tree.set_notes(part, j, new)
         if new['wykonawca'] and new['wykonawca'] not in used:
@@ -3374,6 +3681,2030 @@ class MassPage(QWidget):
         QTimer.singleShot(1500, self.refresh)
 
 
+class ComboPage(QWidget):
+    """Widok „Combo” dla muzyka przy komputerze: nuty albo tekst z akordami na całym ekranie, a z boku mały podgląd
+    slajdów (bieżący i następny). W czasie pokazu podgląd idzie za rzutnikiem, a nuty / akordy za pieśnią na rzutniku."""
+
+    MODES = (('nuty', "♪ Nuty"), ('akordy', "🎸 Tekst z akordami"), ('tekst', "Tekst"))
+
+    def __init__(self, mw, wid):
+        super().__init__()
+        self.mw, self.sid, self.deck, self.i = mw, None, [], 0
+        self.picker = wid.SongPicker(mw.db, mw.set_entries)
+        self.picker.chosen.connect(self.show_song)
+        # część główna: gotowe widoki Nut i Tekstów bez ich własnych list pieśni
+        self.scores = wid.ScoresPage(mw.db, mw.set_entries, mw._attachment_pages, mw._v_play, mw._v_open,
+                                     mw._v_search, mw._v_omr, mw._v_melody, minimal=True)   # Występ: tylko nuty
+        self.texts = wid.TextsPage(mw.db, mw.set_entries, mw._go_slides, mw._go_edit)
+        for page in (self.scores, self.texts):
+            page.picker.hide()
+            page.layout().setContentsMargins(0, 0, 0, 0)
+        self.texts.b_ch.hide()                      # akordy włącza się przyciskami trybu na górze
+        self.texts.b_slides.hide()                  # Występ – tylko granie: bez edycji
+        self.texts.b_edit.hide()
+        main = QWidget()
+        ml = QVBoxLayout(main)
+        ml.setContentsMargins(6, 0, 6, 0)
+        bar = __import__("modul_widoki").FlowLayout(stretch=False)   # wąskie okno – przyciski w drugim wierszu
+        self.title = QLabel()
+        self.title.setStyleSheet("font-size: 17pt; font-weight: bold;")
+        self.title.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)   # długi tytuł nie poszerza okna
+        self.title.setMinimumWidth(120)
+        ml.addWidget(self.title)
+        self.lpref = QComboBox()                     # które nuty domyślnie: 1L (organista), 2L, 4L (schola)
+        for txt, key in (("Nuty: wybrana aranżacja", ''), ("Nuty 1L – organista", '1L'), ("Nuty 2L", '2L'),
+                         ("Nuty 4L – schola", '4L')):
+            self.lpref.addItem(txt, key)
+        self.lpref.setToolTip("Które nuty pokazywać domyślnie, gdy pieśń ma kilka: według nazwy pliku "
+                              "(…_1L, …_2L, …_4L – liczba pięciolinii); bez dopasowania – wybrana / preferowana aranżacja")
+        self.lpref.setCurrentIndex(max(0, self.lpref.findData(mw.settings.value("wystep_nuty", "", type=str))))
+        self.lpref.currentIndexChanged.connect(lambda *_: (mw.settings.setValue("wystep_nuty", self.lpref.currentData()),
+                                                           self._pick_score()))
+        bar.addWidget(self.lpref)
+        self.mode_btn = {}
+        for key, txt in self.MODES:
+            b = QPushButton(txt)
+            b.setCheckable(True)
+            b.setAutoExclusive(True)
+            b.clicked.connect(lambda _=False, k=key: self.set_mode(k, user=True))
+            bar.addWidget(b)
+            self.mode_btn[key] = b
+        import modul_proba as _mp
+        self.start_notes = _mp.StartNotes(self._sn_source, _mp.play_buffer, compact=True, settings=mw.settings,
+                                          before_sound=lambda: setattr(self, '_sn_convert', True))
+        self.start_notes.setToolTip("Pierwszy dźwięk głosów S A T B (z ostatnią transpozycją z „Próby”)")
+        bar.addWidget(self.start_notes)
+        b = QPushButton("✎")
+        b.setToolTip("Dane występu: data, godzina, okazja, miejsce, kto prowadzi, uwagi")
+        b.setAccessibleName("Dane występu")
+        b.clicked.connect(lambda: self.mw.edit_current_event())
+        bar.addWidget(b)
+        b = QPushButton("📄 PDF")
+        b.setToolTip("Eksportuj zestaw w PDF: plan występu i nuty (według wyboru 1L / 2L / 4L), także teksty")
+        b.clicked.connect(lambda: self.mw.export_set_pdf('wystep'))
+        bar.addWidget(b)
+        ml.addLayout(bar)
+        self.stack = QTabWidget()
+        self.stack.tabBar().hide()
+        self.stack.setDocumentMode(True)
+        self.stack.addTab(self.scores, "nuty")
+        self.stack.addTab(self.texts, "tekst")
+        ml.addWidget(self.stack, 1)
+        # panel podglądu slajdów
+        side = QWidget()
+        side.setMinimumWidth(260)
+        sl = QVBoxLayout(side)
+        sl.setContentsMargins(6, 0, 0, 0)
+        self.state = QLabel()
+        self.state.setWordWrap(True)
+        self.state.setStyleSheet("font-weight: bold;")
+        sl.addWidget(self.state)
+        self.cur = SlideView()
+        self.cur.setMinimumSize(240, 135)
+        self.cur.setMaximumHeight(200)
+        sl.addWidget(self.cur, 3)
+        nav = QHBoxLayout()
+        for txt, d, tip in (("◀", -1, "Poprzedni slajd"), ("▶", 1, "Następny slajd")):
+            b = QPushButton(txt)
+            b.setToolTip(tip)
+            b.clicked.connect(lambda _=False, d=d: self.step(d))
+            nav.addWidget(b)
+        sl.addLayout(nav)
+        nl = QLabel("Następny:")
+        nl.setStyleSheet("color: #7a6a55;")
+        sl.addWidget(nl)
+        self.nxt = SlideView()
+        self.nxt.setMinimumSize(160, 90)
+        self.nxt.setMaximumHeight(120)
+        sl.addWidget(self.nxt, 2)
+        self.thumbs = QListWidget()
+        self.thumbs.setIconSize(QSize(112, 63))
+        self.thumbs.currentRowChanged.connect(self._thumb)
+        self.thumbs.setMaximumHeight(110)
+        sl.addWidget(self.thumbs, 1)
+        self.b_show = QPushButton("▶ Pokaż na ekranie")
+        self.b_show.setObjectName("big")
+        self.b_show.setToolTip("Pokaz tej pieśni od bieżącego slajdu (rzutnik / drugi ekran)")
+        self.b_show.clicked.connect(self.show_toggle)
+        sl.addWidget(self.b_show)
+        b = QPushButton("▶ Pokaz całego zestawu")
+        b.clicked.connect(lambda: self.mw.present_setlist())
+        sl.addWidget(b)
+        row = QHBoxLayout()
+        for txt, fn, tip in (("■ Czarny", lambda: self._act('black'), "Czarny ekran na rzutniku (B)"),
+                             ("○ Tło", lambda: self._act('clean'), "Samo tło bez tekstu (C)")):
+            b = QPushButton(txt)
+            b.setToolTip(tip)
+            b.clicked.connect(fn)
+            row.addWidget(b)
+        sl.addLayout(row)
+        self.follow = QCheckBox("Nuty idą za pieśnią na rzutniku")
+        self.follow.setToolTip("W pokazie zestawu nuty / akordy same przechodzą do pieśni, która jest na rzutniku")
+        self.follow.setChecked(mw.settings.value("combo_follow", True, type=bool))
+        self.follow.toggled.connect(lambda on: mw.settings.setValue("combo_follow", on))
+        sl.addWidget(self.follow)
+        self.track_box = self._build_tracking()
+        self.track_box.setVisible(mw.settings.value("eksperymenty", False, type=bool))   # funkcja eksperymentalna
+        sl.addWidget(self.track_box)
+        side_scroll = QScrollArea()                 # panel boczny przewija się na niskich ekranach
+        side_scroll.setWidget(side)
+        side_scroll.setWidgetResizable(True)
+        side_scroll.setFrameShape(QFrame.NoFrame)
+        side_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        sp = QSplitter()
+        sp.addWidget(self.picker)
+        sp.addWidget(main)
+        sp.addWidget(side_scroll)
+        sp.setSizes([260, 900, 360])
+        sp.setStretchFactor(1, 1)
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(10, 10, 10, 6)
+        lay.addWidget(sp)
+        self.mode = mw.settings.value("combo_mode", "", type=str)    # "" = samo: nuty, gdy są, inaczej akordy
+
+    # --- śledzenie gry / śpiewu (eksperymentalne): tempo z mikrofonu → pozycja w tekście → slajd z wyprzedzeniem
+    def _build_tracking(self):
+        mw = self.mw
+        box = QGroupBox("🎹 Śledzenie gry (eksperymentalne)")
+        box.setToolTip("Program słucha organów / śpiewu przez mikrofon, liczy tempo (sylaby na minutę) i przesuwa "
+                       "podświetlenie w tekście. Pauza między zwrotkami wyrównuje pozycję. Nic nie jest nagrywane.")
+        g = QVBoxLayout(box)
+        g.setSpacing(3)
+        row = QHBoxLayout()
+        self.listen = QCheckBox("🎤 Słuchaj")
+        self.listen.toggled.connect(self._listen_toggled)
+        row.addWidget(self.listen)
+        self.dev = QComboBox()
+        self.dev.setToolTip("Mikrofon albo wejście liniowe (np. z miksera)")
+        self.dev.setProperty("i18n_no", True)
+        row.addWidget(self.dev, 1)
+        g.addLayout(row)
+        self.level = QProgressBar()
+        self.level.setRange(0, 50)
+        self.level.setTextVisible(False)
+        self.level.setFixedHeight(8)
+        g.addWidget(self.level)
+        row = QHBoxLayout()
+        self.tempo_lbl = QLabel("♩ –")
+        row.addWidget(self.tempo_lbl, 1)
+        b = QPushButton("👆 Stuknij tempo")
+        b.setToolTip("Stukaj w rytm sylab (co najmniej 3 razy) – ustawia tempo, gdy mikrofon go nie łapie")
+        b.clicked.connect(self._tap)
+        row.addWidget(b)
+        g.addLayout(row)
+        row = QHBoxLayout()
+        row.addWidget(QLabel("Wyprzedzenie:"))
+        self.lead = QSpinBox()
+        self.lead.setRange(0, 10)
+        self.lead.setSuffix(" syl.")
+        self.lead.setToolTip("Ile sylab przed końcem tekstu na slajdzie pokazać następny slajd")
+        self.lead.setValue(mw.settings.value("sledz_lead", 3, type=int))
+        self.lead.valueChanged.connect(lambda v: (mw.settings.setValue("sledz_lead", v),
+                                                  self.fol and setattr(self.fol, 'lead', float(v))))
+        row.addWidget(self.lead)
+        row.addStretch(1)
+        g.addLayout(row)
+        self.auto = QCheckBox("Sam przełączaj slajdy")
+        self.auto.setToolTip("Wyłączone: program tylko podpowiada (➡ teraz następny slajd). Włączone: przełącza sam – "
+                             "klawisze, pilot i gładzik dalej mają pierwszeństwo")
+        self.auto.setChecked(mw.settings.value("sledz_auto", False, type=bool))
+        self.auto.toggled.connect(lambda on: mw.settings.setValue("sledz_auto", on))
+        g.addWidget(self.auto)
+        row = QHBoxLayout()
+        self.words_chk = QCheckBox("🗣 Słuchaj też słów")
+        self.words_chk.setToolTip("Rozpoznawanie słów (bez internetu): poprawia miejsce w tekście, gdy liczenie sylab się "
+                                  "pomyli, i wraca do refrenu przy repetycji. Za pierwszym razem program pobiera model "
+                                  "języka (ok. 50 MB)")
+        self.words_chk.toggled.connect(self._words_toggled)
+        row.addWidget(self.words_chk)
+        self.b_find = QPushButton("🔎 Rozpoznaj pieśń")
+        self.b_find.setCheckable(True)
+        self.b_find.setToolTip("Program słucha i szuka w bazie pieśni po śpiewanych słowach; "
+                               "trafioną pieśń otwiera sam (gdy nie trwa pokaz) albo kliknij ją na liście")
+        self.b_find.toggled.connect(self._find_toggled)
+        row.addWidget(self.b_find)
+        g.addLayout(row)
+        self.heard_lbl = QLabel()
+        self.heard_lbl.setWordWrap(True)
+        self.heard_lbl.setStyleSheet("color: #7a6a55; font-style: italic;")
+        g.addWidget(self.heard_lbl)
+        self.found = QListWidget()
+        self.found.setMaximumHeight(80)
+        self.found.itemDoubleClicked.connect(lambda it: self._open_found(it.data(Qt.UserRole)))
+        self.found.itemClicked.connect(lambda it: self._open_found(it.data(Qt.UserRole)))
+        self.found.hide()
+        g.addWidget(self.found)
+        self.heard, self.widx, self.spotter, self._spot_n = [], None, None, 0
+        self.lyric = QLabel()
+        self.lyric.setWordWrap(True)
+        self.lyric.setTextFormat(Qt.RichText)
+        self.lyric.setMinimumHeight(70)
+        self.lyric.setStyleSheet("font-size: 12pt;")
+        g.addWidget(self.lyric)
+        self.fol, self.lis, self._own_move = None, None, False
+        self.ttimer = QTimer(self)
+        self.ttimer.setInterval(50)
+        self.ttimer.timeout.connect(self._track_tick)
+        return box
+
+    def _fill_devices(self):
+        import modul_sledzenie as ms
+        cur = self.mw.settings.value("sledz_device", None)
+        self.dev.blockSignals(True)
+        self.dev.clear()
+        self.dev.addItem(_ui("domyślny mikrofon"), None)
+        for i, name in ms.input_devices():
+            self.dev.addItem(name, i)
+        k = self.dev.findData(int(cur)) if cur not in (None, "") else 0
+        self.dev.setCurrentIndex(max(0, k))
+        self.dev.blockSignals(False)
+
+    def _new_follower(self):
+        import modul_sledzenie as ms
+        spm = self.fol.tempo.spm if self.fol else self.mw.settings.value("sledz_spm", 72.0, type=float)
+        self.fol = ms.Follower(self.deck, self.i, spm=spm, lead=float(self.lead.value()))
+        self.widx = ms.WordIndex(self.fol.tl)
+        self.heard = []                             # słowa z poprzedniej pieśni / wyszukiwania nie liczą się
+        if getattr(self.lis, "words", None) and not self.b_find.isChecked():
+            self.lis.words.set_words(self._grammar())
+
+    def _listen_toggled(self, on):
+        import modul_sledzenie as ms
+        if on:
+            if not self.dev.count():
+                self._fill_devices()
+            dev = self.dev.currentData()
+            self.mw.settings.setValue("sledz_device", "" if dev is None else dev)
+            self.lis = ms.Listener(dev)
+            try:
+                self.lis.start()
+            except Exception as e:
+                self.lis = None
+                self.listen.blockSignals(True)
+                self.listen.setChecked(False)
+                self.listen.blockSignals(False)
+                QMessageBox.warning(self, APP_NAME, _ui("Nie udało się włączyć mikrofonu:") + f"\n{e}")
+                return
+            self._new_follower()
+            self.ttimer.start()
+        else:
+            self.ttimer.stop()
+            if self.words_chk.isChecked():
+                self.words_chk.setChecked(False)
+            if self.lis:
+                self.lis.stop()
+            self.lis = None
+            if self.fol:
+                self.mw.settings.setValue("sledz_spm", round(self.fol.tempo.spm, 1))
+            self.level.setValue(0)
+            self.lyric.setText("")
+            self.nxt.setStyleSheet("")
+
+    def _tap(self):
+        if not self.fol:
+            self._new_follower()
+        self.fol.tempo.tap()
+        self.tempo_lbl.setText(_ui_t("♩ ≈ {a} sylab/min", a=round(self.fol.tempo.spm)))
+
+    def _track_tick(self):
+        if not (self.lis and self.fol):
+            return
+        if self.fol.tl.slides and len(self.fol.tl) != len(self.deck):
+            self._new_follower()
+        moved = None
+        for t, db, onset, noise in self.lis.read():
+            for ev in self.fol.update(t, db, onset, noise):
+                if ev[0] == 'advance':
+                    moved = ev[1]
+            self.level.setValue(int(max(0, min(50, db - noise))))
+        jump = self._words_tick()
+        if jump is not None:
+            moved = jump
+        self.tempo_lbl.setText(_ui_t("♩ ≈ {a} sylab/min", a=round(self.fol.tempo.spm)) +
+                               {"czeka": "  ·  " + _ui("czekam na grę"), "pauza": "  ·  " + _ui("pauza")}.get(self.fol.state, ""))
+        if moved is not None:
+            if self.auto.isChecked():
+                self._own_move = True
+                pr = getattr(self.mw, 'present', None)
+                if pr is not None:
+                    pr.show_index(moved)
+                else:
+                    self.show_slide(moved)
+                self._own_move = False
+                self.nxt.setStyleSheet("")
+            else:
+                self.nxt.setStyleSheet("border: 4px solid #B03030;")   # podpowiedź: teraz następny slajd
+        self._render_lyric()
+
+    def _render_lyric(self):
+        fo = self.fol
+        if not fo or not (0 <= fo.slide < len(fo.tl)):
+            return
+        words = fo.tl.slides[fo.slide]['words']
+        k = fo.word()
+        out = []
+        for j, (w, _, _) in enumerate(words):
+            ww = H.escape(w)
+            out.append(f"<b style='color:#B03030;font-size:13pt'>{ww}</b>" if j == k else
+                       f"<span style='color:#999'>{ww}</span>" if j < k else ww)
+        hint = ("<br><b style='color:#B03030'>➡ " + H.escape(_ui("teraz następny slajd")) + "</b>"
+                if fo.shown != self.i and not self.auto.isChecked() else "")
+        self.lyric.setText(" ".join(out) + hint)
+
+    # --- słowa
+    def _ensure_words(self):
+        """Moduł Vosk i model języka – za pierwszym razem instalacja / pobranie, za zgodą."""
+        import importlib
+        import subprocess
+        from PySide6.QtWidgets import QProgressDialog
+        import modul_sledzenie as ms
+        if not ms.have_vosk():
+            if QMessageBox.question(self, APP_NAME, _ui("Rozpoznawanie słów potrzebuje modułu Vosk (ok. 10 MB, działa bez "
+                                    "internetu). Zainstalować go teraz?")) != QMessageBox.Yes:
+                return False
+            QApplication.setOverrideCursor(Qt.WaitCursor)
+            try:
+                r = subprocess.run([sys.executable, "-m", "pip", "install", "--disable-pip-version-check", "vosk"],
+                                   capture_output=True, text=True, timeout=600)
+            finally:
+                QApplication.restoreOverrideCursor()
+            importlib.invalidate_caches()
+            if r.returncode != 0 or not ms.have_vosk():
+                QMessageBox.warning(self, APP_NAME, _ui("Instalacja się nie udała:") + "\n" + (r.stderr or r.stdout)[-1200:])
+                return False
+        if not ms.have_model('pl'):
+            name, url, mb = ms.MODELS['pl']
+            if QMessageBox.question(self, APP_NAME, _ui_t("Program pobierze polski model rozpoznawania mowy (ok. {a} MB) "
+                                    "z alphacephei.com – raz, potem działa bez internetu. Pobrać?", a=mb)) != QMessageBox.Yes:
+                return False
+            pd = QProgressDialog(_ui("Pobieram model rozpoznawania mowy…"), _ui("Przerwij"), 0, 100, self)
+            pd.setMinimumDuration(0)
+
+            def prog(got, total):
+                pd.setValue(int(100 * got / total) if total else 0)
+                QApplication.processEvents()
+                return not pd.wasCanceled()
+            try:
+                ms.download_model('pl', prog)
+            except Exception as e:
+                pd.close()
+                QMessageBox.warning(self, APP_NAME, _ui("Nie udało się pobrać modelu:") + f"\n{e}")
+                return False
+            pd.close()
+        return True
+
+    def _grammar(self):
+        """Słowa bieżącej pieśni (pisownia z tekstu, małe litery) – zawężony słownik rozpoznawania."""
+        import modul_sledzenie as ms
+        if not self.fol:
+            return None
+        self.widx = ms.WordIndex(self.fol.tl)
+        return sorted({w.lower() for sl in self.fol.tl.slides for w, _, _ in sl['words']})
+
+    def _words_toggled(self, on):
+        import modul_sledzenie as ms
+        if on and not self.listen.isChecked():
+            self.listen.setChecked(True)
+            if not self.listen.isChecked():
+                self.words_chk.setChecked(False)
+                return
+        if on:
+            if not self._ensure_words():
+                self.words_chk.blockSignals(True)
+                self.words_chk.setChecked(False)
+                self.words_chk.blockSignals(False)
+                return
+            try:
+                ws = ms.WordStream('pl')
+            except Exception as e:
+                QMessageBox.warning(self, APP_NAME, _ui("Nie udało się uruchomić rozpoznawania słów:") + f"\n{e}")
+                self.words_chk.setChecked(False)
+                return
+            ws.set_words(None if self.b_find.isChecked() else self._grammar())
+            self.lis.words = ws
+            self.heard = []
+        else:
+            if getattr(self.lis, "words", None):
+                self.lis.words.stop()
+                self.lis.words = None
+            self.heard_lbl.setText("")
+            if self.b_find.isChecked():
+                self.b_find.setChecked(False)
+
+    def _find_toggled(self, on):
+        self.found.setVisible(on)
+        self.found.clear()
+        if on and not self.words_chk.isChecked():
+            self.words_chk.setChecked(True)
+            if not self.words_chk.isChecked():
+                self.b_find.setChecked(False)
+                return
+        if on and self.spotter is None:
+            import modul_sledzenie as ms
+            db = self.mw.db
+            self.spotter = ms.SongSpotter([(r['id'], r['title'], f"{r['refren']} {r['zwrotki']}") for r in
+                                           db.con.execute("SELECT id, title, refren, zwrotki FROM songs")])
+        self.heard = []
+        if getattr(self.lis, "words", None):
+            self.lis.words.set_words(None if on else self._grammar())
+
+    def _open_found(self, sid):
+        if not sid:
+            return
+        self.b_find.setChecked(False)
+        self.picker.select(sid)
+        self.show_song(sid)
+
+    def _words_tick(self):
+        """Rozpoznane słowa → wyszukiwanie pieśni albo korekta miejsca w tekście (także repetycja refrenu)."""
+        ws = getattr(self.lis, "words", None)
+        if ws is None:
+            return None
+        new, partial = ws.read()
+        self.heard = (self.heard + new)[-40:]
+        tail = self.heard + partial
+        self.heard_lbl.setText("🗣 " + " ".join(tail[-10:]) if tail else "")
+        if self.b_find.isChecked():
+            if len(self.heard) != self._spot_n and len(self.heard) >= 3:
+                self._spot_n = len(self.heard)
+                res = self.spotter.search(self.heard[-14:], 3)
+                self.found.clear()
+                for score, sid, title in res:
+                    it = QListWidgetItem(f"{title}   ({score:.0f})")
+                    it.setData(Qt.UserRole, sid)
+                    self.found.addItem(it)
+                if res and res[0][0] >= 12 and (len(res) < 2 or res[0][0] >= 1.6 * res[1][0]) \
+                        and not self._presenting() and res[0][1] != self.sid:
+                    self._open_found(res[0][1])          # pewne trafienie – otwórz i śledź
+            return None
+        if not new and not partial or not self.widx or not self.fol:
+            return None
+        cur = self.widx.flat_index(self.fol.slide, self.fol.pos)
+        hit = self.widx.locate(tail[-7:], cur)
+        if not hit:
+            return None
+        j, _ = hit
+        slide, end, _ = self.widx.tok[j]
+        if slide != self.fol.slide or abs(end - self.fol.pos) > 3:
+            return self.fol.resync(slide, end)
+        return None
+
+    def _manual_slide(self, i):
+        """Slajd zmieniony ręcznie (klawisz, pilot, miniatura) – śledzenie zaczyna od tego slajdu."""
+        if self.fol and not self._own_move and i != self.fol.shown:
+            self.fol.jump(i)
+        if self.fol and i == self.fol.shown:
+            self.nxt.setStyleSheet("")
+
+    # --- pieśń
+    def refresh(self):
+        self.picker.refresh()
+        if self.sid is None and self.picker.list.count():
+            self.picker.list.setCurrentRow(0)
+        if hasattr(self, 'dev') and not self.dev.count():
+            self._fill_devices()
+        self._sync_present()
+
+    def show_song(self, sid, keep_slide=False):
+        s = self.mw.db.get(sid) if sid else None
+        if not s:
+            return
+        same = sid == self.sid
+        self.sid = sid
+        self.mw._set_cur(sid)
+        self.title.setText(s['title'])
+        self.scores.show_song(sid)
+        self._pick_score()
+        self.texts.show_song(sid)
+        self.start_notes.refresh()
+        has_sc = self.scores.files.count() > 0
+        has_ch = bool((s.get('akordy') or '').strip())
+        self.mode_btn['nuty'].setEnabled(has_sc)
+        self.mode_btn['akordy'].setEnabled(has_ch)
+        want = self.mode or ('nuty' if has_sc else 'akordy' if has_ch else 'tekst')
+        if want == 'nuty' and not has_sc or want == 'akordy' and not has_ch:
+            want = 'akordy' if has_ch else 'tekst' if not has_sc else 'nuty'
+        self.set_mode(want)
+        if not self._presenting():
+            self.deck = build_song_deck(s)[0]
+            self._fill_thumbs()
+            self.show_slide(self.i if same and keep_slide else 0)
+            if getattr(self, 'lis', None):
+                self._new_follower()
+
+    def _sn_source(self):
+        """Głosy do „pierwszego dźwięku” w Występie – z nut pokazanej pieśni (MIDI z MuseScore albo plik MIDI)."""
+        import modul_nuty as mn
+        import modul_proba as mp
+        convert, self._sn_convert = getattr(self, '_sn_convert', False), False
+        sid = self.sid
+        if not sid:
+            return [], 0, 0.0, 'wb:aa', None
+        db = self.mw.db
+        cand = [self.scores.aid()] if self.scores.aid() else []
+        cand += [a['id'] for a in db.attachments(sid) if a['name'].lower().endswith(SCORE_EXT)]
+        cand += [a['id'] for a in db.attachments(sid) if a['name'].lower().endswith(('.mid', '.midi', '.kar'))]
+        voices = []
+        cache = self.__dict__.setdefault('_sn_cache', {})
+        for aid in cand:
+            if aid in cache:
+                voices = cache[aid]
+                break
+            a = db.attachment(aid)
+            if not a:
+                continue
+            low = a['name'].lower()
+            mid = None
+            if low.endswith(('.mid', '.midi', '.kar')):
+                mid = bytes(a['data'])
+            elif low.endswith(SCORE_EXT):
+                d = db.get_derived(aid)
+                if d and d['mid']:
+                    mid = bytes(d['mid'])
+                elif convert:
+                    QApplication.setOverrideCursor(Qt.WaitCursor)
+                    try:
+                        mid = self.mw._derived_now(aid, a['name'], a['data'])[1]
+                    except Exception:
+                        mid = None
+                    finally:
+                        QApplication.restoreOverrideCursor()
+            if not mid:
+                continue
+            try:
+                raw, _ = mn.load_midi(mid)
+                voices = mp.apply_saved_names(mn.prepare_voices(raw, split=True), mid, self.mw.settings)
+            except Exception:
+                voices = []
+            cache[aid] = voices
+            if voices:
+                break
+        tr = self.mw.settings.value(f"proba_transp/{sid}", 0, type=int)
+        return voices, tr, 0.0, 'wb:aa', None
+
+    def _pick_score(self):
+        """Nuty do pokazania: według ustawienia 1L / 2L / 4L (nazwa pliku), inaczej aranżacja z zestawu / preferowana."""
+        if not self.sid or not self.scores.files.count():
+            return
+        want = self.lpref.currentData() if hasattr(self, 'lpref') else ''
+        idx = -1
+        if want:
+            rx = re.compile(r"(?<![0-9])" + want[0] + r"\s*l(?![a-ząćęłńóśźż])", re.I)
+            for k in range(self.scores.files.count()):
+                row = self.mw.db.attachment(self.scores.files.itemData(k))
+                if row and rx.search(os.path.splitext(row['name'])[0]):
+                    idx = k
+                    break
+        if idx < 0:
+            entries = self.mw.set_entries()
+            kk = next((n for n, (_, x) in enumerate(entries) if x == self.sid), None)
+            notes = {}
+            if kk is not None:
+                part = entries[kk][0]
+                notes = self.mw.setlist.notes(part, sum(1 for p_, _ in entries[:kk] if p_ == part))
+            arr = self.mw.song_arrangement(self.sid, notes)[0]
+            aid = self.mw.arrangement_attachment(self.sid, arr) if arr else None
+            idx = self.scores.files.findData(aid) if aid else -1
+        if idx >= 0 and idx != self.scores.files.currentIndex():
+            self.scores.files.setCurrentIndex(idx)
+
+    def set_experimental(self, on):
+        """Ustawienia → Funkcje eksperymentalne: pokazuje albo chowa śledzenie gry i słów (schowane = wyłączone)."""
+        if not on and getattr(self, 'listen', None) is not None and self.listen.isChecked():
+            self.listen.setChecked(False)
+        self.track_box.setVisible(on)
+
+    def set_mode(self, key, user=False):
+        if user:
+            self.mode = key
+            self.mw.settings.setValue("combo_mode", key)
+        self.mode_btn[key].setChecked(True)
+        if key == 'nuty':
+            self.stack.setCurrentWidget(self.scores)
+        else:
+            self.stack.setCurrentWidget(self.texts)
+            self.texts.b_ch.setChecked(key == 'akordy')
+            self.texts.render()
+
+    # --- slajdy
+    def _presenting(self):
+        return getattr(self.mw, 'present', None) is not None
+
+    def _fill_thumbs(self):
+        self.thumbs.blockSignals(True)
+        self.thumbs.clear()
+        for k, sl in enumerate(self.deck):
+            lab = f"{k + 1}" + (f"  {sl.title}" if self._presenting() and sl.title and
+                                (k == 0 or self.deck[k - 1].song_id != sl.song_id) else "")
+            self.thumbs.addItem(QListWidgetItem(QIcon(slide_pixmap(sl, 112)), lab))
+        self.thumbs.blockSignals(False)
+
+    def show_slide(self, i):
+        if not self.deck:
+            self.cur.set_slide(None)
+            self.nxt.set_slide(None)
+            self.state.setText(_ui("Ta pieśń nie ma tekstu."))
+            return
+        self.i = max(0, min(i, len(self.deck) - 1))
+        self.cur.set_slide(self.deck[self.i])
+        self.nxt.set_slide(self.deck[self.i + 1] if self.i + 1 < len(self.deck) else None)
+        self.thumbs.blockSignals(True)
+        self.thumbs.setCurrentRow(self.i)
+        self.thumbs.blockSignals(False)
+        pr = getattr(self.mw, 'present', None)
+        if pr is not None:
+            self.cur.black, self.cur.clean = pr.black, pr.clean      # podgląd pokazuje to, co widać na rzutniku
+            self.state.setText(_ui_t("● Na rzutniku: slajd {a} / {b}", a=self.i + 1, b=len(self.deck)))
+            self.state.setStyleSheet("font-weight: bold; color: #B03030;")
+        else:
+            self.state.setText(_ui_t("Podgląd slajdów (pokaz wyłączony): {a} / {b}", a=self.i + 1, b=len(self.deck)))
+            self.state.setStyleSheet("font-weight: bold; color: #7a6a55;")
+        self.b_show.setText(_ui("■ Zakończ pokaz") if pr is not None else _ui("▶ Pokaż na ekranie"))
+
+    def _thumb(self, row):
+        pr = getattr(self.mw, 'present', None)
+        if pr is not None:
+            pr.show_index(row)
+        else:
+            self.show_slide(row)
+            self._manual_slide(row)
+
+    def step(self, d):
+        pr = getattr(self.mw, 'present', None)
+        if pr is not None:
+            pr.do_action('next' if d > 0 else 'prev')
+        else:
+            self.show_slide(self.i + d)
+            self._manual_slide(self.i)
+
+    def _act(self, a):
+        pr = getattr(self.mw, 'present', None)
+        if pr is not None:
+            pr.do_action(a)
+            self.show_slide(pr.i)
+
+    def show_toggle(self):
+        pr = getattr(self.mw, 'present', None)
+        if pr is not None:
+            pr.close()
+            return
+        if self.deck:
+            self.mw._open_present(self.deck, self.i, False)
+            self._sync_present()
+
+    # --- pokaz: podgląd za rzutnikiem
+    def showEvent(self, e):
+        super().showEvent(e)
+        if getattr(self, '_stale', False) and getattr(self.mw, 'present', None):
+            QTimer.singleShot(0, self.mw._combo_sync)
+
+    def _sync_present(self):
+        pr = getattr(self.mw, 'present', None)
+        if pr is None:
+            return
+        if self.deck is not pr.deck:
+            self.deck = pr.deck
+            self._fill_thumbs()
+        self.on_present(pr.i)
+
+    def on_present(self, i):
+        pr = getattr(self.mw, 'present', None)
+        if pr is None:
+            return
+        if self.deck is not pr.deck:
+            self.deck = pr.deck
+            self._fill_thumbs()
+            if getattr(self, 'lis', None):
+                self.i = i
+                self._new_follower()
+        self.show_slide(i)
+        if hasattr(self, 'fol'):
+            self._manual_slide(i)
+        sid = self.deck[i].song_id if 0 <= i < len(self.deck) else None
+        if sid and sid != self.sid and self.follow.isChecked():
+            self.show_song(sid)
+            self.picker.select(sid)
+
+    def on_present_closed(self):
+        s = self.mw.db.get(self.sid) if self.sid else None
+        self.deck = build_song_deck(s)[0] if s else []
+        self._fill_thumbs()
+        self.show_slide(0)
+        if getattr(self, 'lis', None):
+            self._new_follower()
+
+
+class RehearsalPage(QWidget):
+    """Widok „Próba”: nuty (z kursorem) albo tekst z akordami, a z boku duży odtwarzacz głosów z nut MuseScore /
+    MusicXML / MIDI: mikser z ustawieniami, tempo, transpozycja, chór „aa”, metronom, fragment A–B,
+    widmo barwy i intonacja z mikrofonu, nagranie fragmentu."""
+
+    MODES = (('nuty', "♪ Nuty"), ('akordy', "🎸 Tekst z akordami"))
+
+    def __init__(self, mw, wid):
+        super().__init__()
+        import modul_proba
+        self.mw, self.sid, self.follow, self._src = mw, None, None, None
+        self.picker = wid.SongPicker(mw.db, mw.set_entries)
+        self.picker.chosen.connect(self.show_song)
+        self.scores = wid.ScoresPage(mw.db, mw.set_entries, mw._attachment_pages, lambda sid, aid: self.load_sound(),
+                                     mw._v_open, mw._v_search, mw._v_omr, mw._v_melody, on_edit=mw.edit_score)
+        self.texts = wid.TextsPage(mw.db, mw.set_entries, mw._go_slides, mw._go_edit)
+        for page in (self.scores, self.texts):
+            page.picker.hide()
+            page.layout().setContentsMargins(0, 0, 0, 0)
+        self.texts.b_ch.hide()
+        self.scores.b_play.setText("🎧 Do odtwarzacza")
+        self.scores.b_play.setToolTip("Głosy z tego pliku do odtwarzacza próby (obok)")
+        self.scores.files.currentIndexChanged.connect(lambda *_: QTimer.singleShot(0, self.load_sound))
+        for b in self.scores.findChildren(QPushButton):     # w „Próbie” mniej przycisków nad nutami – więcej miejsca na panel
+            if b.text() in ("Otwórz w MuseScore", "🎼 Edytor melodii"):
+                b.hide()
+        self.scores.empty.hide()
+        self.score_box = self.scores.scroll.parentWidget().layout()
+        main = QWidget()
+        ml = QVBoxLayout(main)
+        ml.setContentsMargins(6, 0, 6, 0)
+        bar = QHBoxLayout()
+        self.title = QLabel()
+        self.title.setStyleSheet("font-size: 17pt; font-weight: bold;")
+        bar.addWidget(self.title, 1)
+        self.arr_lbl = QLabel()
+        self.arr_lbl.setStyleSheet("color: #7a6a55;")
+        bar.addWidget(self.arr_lbl)
+        self.cursor_chk = QCheckBox("Kursor w nutach")
+        self.cursor_chk.setToolTip("Nuty przewijają się za odtwarzaniem; kliknij nutę, by tam przeskoczyć "
+                                   "(pliki MuseScore / MusicXML)")
+        self.cursor_chk.setChecked(mw.settings.value("proba_cursor", True, type=bool))
+        self.cursor_chk.toggled.connect(lambda on: (mw.settings.setValue("proba_cursor", on), self._show_follow()))
+        bar.addWidget(self.cursor_chk)
+        self.mode_btn = {}
+        for key, txt in self.MODES:
+            b = QPushButton(txt)
+            b.setCheckable(True)
+            b.setAutoExclusive(True)
+            b.clicked.connect(lambda _=False, k=key: self.set_mode(k))
+            bar.addWidget(b)
+            self.mode_btn[key] = b
+        b = QPushButton("📄 PDF")
+        b.setToolTip("Eksportuj zestaw w PDF: plan występu, teksty pieśni i nuty")
+        b.clicked.connect(lambda: self.mw.export_set_pdf('proba'))
+        bar.addWidget(b)
+        ml.addLayout(bar)
+        self.stack = QTabWidget()
+        self.stack.tabBar().hide()
+        self.stack.setDocumentMode(True)
+        self.stack.addTab(self.scores, "nuty")
+        self.stack.addTab(self.texts, "tekst")
+        ml.addWidget(self.stack, 1)
+        self.panel = modul_proba.RehearsalPanel(mw.settings, on_save_to_song=self._save_to_song)
+        self.panel.position.connect(self._pos)
+        sec = modul_proba.Section("📝 Uwagi w zestawie", "uwagi", True, mw.settings)   # te same pola co w „Zestawie”
+        nl = QVBoxLayout(sec.body)
+        self.notes_info = QLabel()
+        self.notes_info.setWordWrap(True)
+        self.notes_info.setStyleSheet("color: #7a6a55;")
+        nl.addWidget(self.notes_info)
+        self.b_add_set = QPushButton("＋ Dodaj tę pieśń do zestawu")
+        self.b_add_set.clicked.connect(self._add_to_set)
+        nl.addWidget(self.b_add_set)
+        self.notes_form = NotesForm(mw, compact=True)
+        self.notes_form.on_saved = self._apply_arrangement
+        nl.addWidget(self.notes_form)
+        pl = self.panel.layout()
+        pl.insertWidget(pl.count() - 1, sec)
+        self.panel.transpose.valueChanged.connect(self._transp_changed)
+        view = self.panel.view                      # widmo barwy: szeroki pas pod nutami (dłuższa historia)
+        view.setParent(None)
+        view.setMinimumHeight(200)
+        view.setMaximumHeight(300)
+        view.setToolTip("Widmo głosu z mikrofonu. Zielone linie: nuta z partytury (Twój głos) i jej harmoniczne; "
+                                   "kropki: Twój głos (zielone – czysto, żółte – do 50 ct, czerwone – dalej). Na dole: widmo "
+                                   "chwilowe, F1/F2 – formanty (samogłoska), pomarańczowy pas – formant śpiewaczy.")
+        ml.addWidget(view)
+        view.hide()
+        self.panel.mic_changed.connect(view.setVisible)
+        side = QScrollArea()
+        side.setWidget(self.panel)
+        side.setWidgetResizable(True)
+        side.setFrameShape(QFrame.NoFrame)
+        side.setHorizontalScrollBarPolicy(Qt.ScrollBarAsNeeded)   # przy dużym powiększeniu na wąskim ekranie
+        side.setMinimumWidth(400)
+        sp = QSplitter()
+        self.split, self.side = sp, side
+        sp.addWidget(self.picker)
+        sp.addWidget(main)
+        sp.addWidget(side)
+        sp.setSizes([230, 760, 500])
+        self.panel.zoom_changed.connect(self._panel_zoom)
+        sp.setStretchFactor(1, 1)
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(10, 10, 10, 6)
+        lay.addWidget(sp)
+        sc = QShortcut(QKeySequence(Qt.Key_Space), self)
+        sc.setContext(Qt.WidgetWithChildrenShortcut)
+        sc.activated.connect(self.panel.toggle)
+
+    def refresh(self):
+        self.picker.refresh()
+        if self.sid is None and self.picker.list.count():
+            self.picker.list.setCurrentRow(0)
+        if self.sid:
+            self.update_notes()
+
+    def show_song(self, sid):
+        s = self.mw.db.get(sid) if sid else None
+        if not s:
+            return
+        self.sid = sid
+        self.mw._set_cur(sid)
+        self.title.setText(s['title'])
+        self.scores.show_song(sid)
+        self._apply_arrangement()
+        self.texts.show_song(sid)
+        has_ch = bool((s.get('akordy') or '').strip())
+        self.mode_btn['akordy'].setEnabled(has_ch)
+        self.set_mode('nuty' if self.scores.files.count() or not has_ch else 'akordy')
+        tp = self.panel.transpose                  # ostatnia transpozycja tej pieśni (trafia też do planu występu)
+        tp.blockSignals(True)
+        tp.setValue(self.mw.settings.value(f"proba_transp/{sid}", 0, type=int))
+        tp.blockSignals(False)
+        self.panel._update_labels()
+        self.load_sound()
+        self.update_notes()
+
+    def _set_notes(self):
+        entries = self.mw.set_entries()
+        k = next((i for i, (_, sid) in enumerate(entries) if sid == self.sid), None)
+        if k is None:
+            return {}
+        part = entries[k][0]
+        return self.mw.setlist.notes(part, sum(1 for p, _ in entries[:k] if p == part))
+
+    def _apply_arrangement(self):
+        """Nuty aranżacji wybranej w zestawie (albo preferowanej) – od razu w widoku i w odtwarzaczu."""
+        stem, label, how = self.mw.song_arrangement(self.sid, self._set_notes())
+        self.arr_lbl.setText(_ui_t("Aranżacja: {a}", a=stem) + (f" ({_ui('z zestawu')})" if how == 'zestaw' else
+                                                                 f" ({_ui('preferowana')})") if stem else "")
+        if not stem:
+            return
+        aid = self.mw.arrangement_attachment(self.sid, stem)
+        i = self.scores.files.findData(aid) if aid else -1
+        if i >= 0 and i != self.scores.files.currentIndex():
+            self.scores.files.setCurrentIndex(i)
+
+    def update_notes(self):
+        """Pola uwag: pieśń z zestawu (pierwsze wystąpienie) albo informacja, że jej tam nie ma."""
+        if not self.sid:
+            return
+        entries = self.mw.set_entries()
+        k = next((i for i, (_, sid) in enumerate(entries) if sid == self.sid), None)
+        if k is None:
+            self.notes_form.set_target(None, self.sid)
+            self.notes_form.head.setText("")
+            self.notes_info.setText(_ui("Tej pieśni nie ma w bieżącym zestawie – uwagi (wykonawca, tonacja…) wpisuje się "
+                                        "do pieśni w zestawie."))
+            self.notes_info.show()
+            self.b_add_set.show()
+            return
+        part = entries[k][0]
+        j = sum(1 for p, _ in entries[:k] if p == part)
+        self.notes_info.hide()
+        self.b_add_set.hide()
+        self.notes_form.set_target((part, j), self.sid)
+        self.notes_form.head.setText(_ui_t("Pieśń nr {n} w zestawie", n=k + 1) +
+                                     (f" – {_ui(part)}" if part != FREE_PART else ""))
+
+    def _add_to_set(self):
+        mw = self.mw
+        sg = mw.db.get(self.sid) if self.sid else None
+        if not sg:
+            return
+        part = FREE_PART if mw.set_kind() != 'msza' else (guess_mass_part(sg) or "Przed mszą")
+        mw.setlist.add_song(part, self.sid, sg['title'])
+        mw.setlist._update_labels()
+        mw.save_set()
+        self.update_notes()
+
+    def _transp_changed(self, k):
+        if self.sid:
+            self.mw.settings.setValue(f"proba_transp/{self.sid}", k)
+            self.notes_form.refresh_auto()
+
+    def set_mode(self, key):
+        self.mode_btn[key].setChecked(True)
+        if key == 'nuty':
+            self.stack.setCurrentWidget(self.scores)
+        else:
+            self.stack.setCurrentWidget(self.texts)
+            self.texts.b_ch.setChecked(True)
+            self.texts.render()
+
+    def _playable(self):
+        """Plik z głosami: zaznaczony w „Nuty”, a gdy to obraz (PDF, skan) – pierwszy plik nut albo MIDI pieśni."""
+        db = self.mw.db
+        cand = []
+        if self.scores.aid():
+            cand.append(self.scores.aid())
+        cand += [a['id'] for a in db.attachments(self.sid) if a['name'].lower().endswith(SCORE_EXT)]
+        cand += [a['id'] for a in db.attachments(self.sid) if a['name'].lower().endswith(('.mid', '.midi', '.kar'))]
+        for aid in cand:
+            a = db.attachment(aid)
+            if a and a['name'].lower().endswith(SCORE_EXT + ('.mid', '.midi', '.kar')):
+                return a
+        return None
+
+    def load_sound(self):
+        if not self.sid:
+            return
+        a = self._playable()
+        if not a:
+            self._drop_follow()
+            self.panel.clear(_ui("Ta pieśń nie ma nut MuseScore, MusicXML ani MIDI – nie ma z czego zagrać głosów. "
+                                 "Dodaj plik nut (np. z MuseScore) albo wpisz melodię w edytorze."))
+            return
+        name, low = a['name'], a['name'].lower()
+        pdf = pos = None
+        if low.endswith(SCORE_EXT):
+            pdf, mid, pos = self.mw._derived_now(a['id'], name, a['data'])
+            if not mid:
+                self._drop_follow()
+                self.panel.clear(_ui("MuseScore nie przeliczył nut do MIDI – sprawdź: Ustawienia → Test MuseScore."))
+                return
+        else:
+            mid = bytes(a['data'])
+        key = (a['id'], len(mid))
+        title = f"{self.title.text()} – {name}"
+        self.panel.set_source(bytes(mid), title, key)
+        fkey = key + (a['id'] == self.scores.aid(),)
+        if fkey != self._src:
+            self._make_follow(pdf, pos, bytes(mid), a['id'] == self.scores.aid())
+            self._src = fkey
+
+    def _panel_zoom(self, scale):
+        """Większy panel – więcej miejsca dla niego (kosztem nut), żeby nic nie wystawało poza okno."""
+        self.panel.adjustSize()
+        need = self.panel.minimumSizeHint().width() + self.side.verticalScrollBar().sizeHint().width() + 8
+        a, b, c = self.split.sizes()                # bez sztywnej minimalnej szerokości – okno nie może urosnąć
+        if c < need:
+            d = min(need - c, max(0, b - 300))
+            self.split.setSizes([a, b - d, c + d])
+
+    def _drop_follow(self):
+        if self.follow is not None:
+            self.follow.setParent(None)
+            self.follow.deleteLater()
+            self.follow = None
+        self._src = None
+        self.scores.scroll.show()
+
+    def _make_follow(self, pdf, pos, mid, same_file):
+        import modul_nuty as mn
+        self._drop_follow()
+        if not (pdf and pos and same_file):
+            return
+        try:
+            self.follow = mn.ScoreFollow(pdf, pos, mn.midi_timing(mid))
+        except Exception as e:
+            print("Próba: nuty z kursorem niedostępne:", e)
+            self.follow = None
+            return
+        self.follow.zoom = float(self.mw.settings.value("score_zoom", 0.75))
+        self.follow.seek.connect(self.panel.seek_score_ms)
+        if getattr(self.mw, 'sketch', None) is not None:     # szkic na nutach także w widoku z kursorem
+            self.follow.set_sketch(self.mw.sketch, self.scores.sketch_key)
+        self.score_box.insertWidget(self.score_box.indexOf(self.scores.scroll), self.follow, 1)
+        self._show_follow()
+
+    def _show_follow(self):
+        on = self.follow is not None and self.cursor_chk.isChecked()
+        if self.follow is not None:
+            self.follow.setVisible(on)
+        self.scores.scroll.setVisible(not on)
+
+    def _pos(self, ms):
+        if self.follow is not None and self.follow.isVisible():
+            self.follow.set_time(ms)
+
+    def _save_to_song(self, name, data):
+        if not self.sid:
+            return
+        self.mw.db.add_attachment_bytes(self.sid, name, data, opis=_ui("Nagranie z próby"))
+        self.mw.statusBar().showMessage(_ui_t("Nagranie dodane do materiałów pieśni: {a}", a=name), 8000)
+        if self.mw.song and self.mw.song.get('id') == self.sid:
+            try:
+                self.mw.refresh_media()
+            except Exception:
+                pass
+
+    def leave(self):
+        self.panel.stop()
+        if self.panel.b_mic.isChecked():
+            self.panel.b_mic.setChecked(False)
+
+
+class NotesForm(QWidget):
+    """Uwagi do pieśni w zestawie (wykonawca, tonacja, uwagi, na co zwrócić uwagę) – pola na stałe w oknie,
+    zapisywane od razu. Tonacja: gdy pusta, podpowiedź z nut (z ostatnią transpozycją z „Próby”)."""
+
+    def __init__(self, mw, compact=False):
+        super().__init__()
+        self.mw, self.target, self._loading = mw, None, False
+        lay = QFormLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        self.head = QLabel()
+        self.head.setWordWrap(True)
+        self.head.setStyleSheet("font-weight: bold;")
+        lay.addRow(self.head)
+        self.arr = QComboBox()
+        self.arr.setProperty("i18n_no", True)
+        self.arr.setToolTip("Które nuty (aranżacja) na tę okazję – bez wyboru: preferowana aranżacja pieśni")
+        self.arr.currentIndexChanged.connect(lambda *_: None if self._loading else (self.refresh_auto(), self.timer.start()))
+        self.perf = QComboBox()
+        self.perf.setEditable(True)
+        self.perf.setProperty("i18n_no", True)
+        self.perf.lineEdit().setPlaceholderText("np. schola, organista, kantor, solistka…")
+        krow = QHBoxLayout()
+        self.key = QComboBox()
+        self.key.setEditable(True)
+        self.key.setProperty("i18n_no", True)
+        self.key.addItems([""] + [f"{n}-dur" for n in ("C", "G", "D", "A", "E", "F", "B", "Es", "As")] +
+                          [f"{n}-moll" for n in ("a", "e", "h", "d", "g", "c", "f", "fis")])
+        krow.addWidget(self.key, 1)
+        self.b_auto = QPushButton("↧ z nut")
+        self.b_auto.setToolTip("Wpisz tonację z nut (z ostatnią transpozycją z zakładki „Próba”)")
+        self.b_auto.clicked.connect(self._use_auto)
+        krow.addWidget(self.b_auto)
+        self.rem = QPlainTextEdit()
+        self.rem.setPlaceholderText("np. zwrotki 1, 3, 5; wejście po dzwonkach; organy solo przed")
+        self.att = QPlainTextEdit()
+        self.att.setPlaceholderText("np. nie przyspieszać w refrenie; wydłużona fermata; uważać na „Amen”")
+        for w in (self.rem, self.att):
+            w.setFixedHeight(56 if compact else 80)
+        lay.addRow("Aranżacja:", self.arr)
+        lay.addRow("Wykonawca:", self.perf)
+        lay.addRow("Tonacja:", krow)
+        lay.addRow("Uwagi:", self.rem)
+        lay.addRow("Na co zwrócić uwagę:", self.att)
+        self.timer = QTimer(self, singleShot=True, interval=700, timeout=self._save)
+        for sig in (self.perf.currentTextChanged, self.key.currentTextChanged, self.rem.textChanged, self.att.textChanged):
+            sig.connect(lambda *_: None if self._loading else self.timer.start())
+        self.on_saved = None
+        self.set_target(None)
+
+    def set_target(self, target, sid=None):
+        """target – (część, numer w części) pieśni w zestawie albo None."""
+        if self.timer.isActive():
+            self.timer.stop()
+            self._save()
+        self.target, self.sid = target, sid
+        on = target is not None
+        for w in (self.arr, self.perf, self.key, self.b_auto, self.rem, self.att):
+            w.setEnabled(on)
+        self._loading = True
+        notes = self.mw.setlist.notes(*target) if on else {}
+        self.arr.clear()
+        pref = preferred_arrangement(self.mw.db.get(sid)) if sid else ""
+        arrs = arrangements(self.mw.db, sid) if sid else []
+        self.arr.addItem(_ui_t("(preferowana: {a})", a=pref) if pref else
+                         (_ui("(pierwsze nuty)") if arrs else _ui("(brak nut)")), "")
+        for stem, label, _ in arrs:
+            self.arr.addItem(label, stem)
+        self.arr.setCurrentIndex(max(0, self.arr.findData(notes.get('aranzacja', ''))))
+        used = []
+        try:
+            used = json.loads(self.mw.settings.value("wykonawcy", "[]") or "[]")
+        except Exception:
+            pass
+        self.perf.clear()
+        self.perf.addItems([""] + [u for u in used if u])
+        self.perf.setCurrentText(notes.get('wykonawca', ''))
+        self.key.setCurrentText(notes.get('tonacja', ''))
+        self.rem.setPlainText(notes.get('uwagi', ''))
+        self.att.setPlainText(notes.get('zwroc', ''))
+        self._loading = False
+        self.refresh_auto()
+
+    def refresh_auto(self):
+        auto = self.mw.song_key(self.sid, self.arr.currentData() or None)[0] if self.sid else ""
+        self.key.lineEdit().setPlaceholderText(_ui_t("z nut: {a}", a=auto) if auto else _ui("np. G-dur, o ton niżej, kapodaster 2"))
+        self.b_auto.setEnabled(bool(auto) and self.target is not None)
+
+    def _use_auto(self):
+        auto = self.mw.song_key(self.sid, self.arr.currentData() or None)[0] if self.sid else ""
+        if auto:
+            self.key.setCurrentText(auto)
+
+    def _save(self):
+        if self.target is None:
+            return
+        part, j = self.target
+        tree = self.mw.setlist
+        if part not in tree.parts or j >= tree.parts[part].childCount():
+            return
+        new = {'aranzacja': self.arr.currentData() or "",
+               'wykonawca': self.perf.currentText().strip(), 'tonacja': self.key.currentText().strip(),
+               'uwagi': self.rem.toPlainText().strip(), 'zwroc': self.att.toPlainText().strip()}
+        if new == {**{k: '' for k in new}, **tree.notes(part, j)}:
+            return
+        tree.set_notes(part, j, new)
+        used = []
+        try:
+            used = json.loads(self.mw.settings.value("wykonawcy", "[]") or "[]")
+        except Exception:
+            pass
+        if new['wykonawca'] and new['wykonawca'] not in used:
+            self.mw.settings.setValue("wykonawcy", json.dumps(([new['wykonawca']] + used)[:30], ensure_ascii=False))
+        self.mw.save_set()
+        if self.on_saved:
+            self.on_saved()
+
+
+class EventsPage(QWidget):
+    """Występy: kalendarz i tabela zapisanych zestawów (Msze, koncerty, próby) – otwieranie, nowy, duplikat, usuwanie,
+    pokaz, plan występu, na telefon."""
+
+    def __init__(self, mw):
+        super().__init__()
+        self.mw = mw
+        from PySide6.QtWidgets import QCalendarWidget, QTableWidget, QTableWidgetItem, QHeaderView
+        self._TI = QTableWidgetItem
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(12, 10, 12, 6)
+        left = QVBoxLayout()
+        self.cal = QCalendarWidget()
+        self.cal.setGridVisible(True)
+        self.cal.setFirstDayOfWeek(Qt.Monday)
+        self.cal.clicked.connect(lambda *_: self.refresh(day=True))
+        self.cal.currentPageChanged.connect(lambda *_: self.refresh())
+        left.addWidget(self.cal)
+        self.flt = QComboBox()
+        for txt, key in (("Nadchodzące", 'next'), ("Ten miesiąc (kalendarz)", 'month'), ("Wybrany dzień", 'day'),
+                         ("Wszystkie", 'all'), ("Minione", 'past')):
+            self.flt.addItem(txt, key)
+        self.flt.currentIndexChanged.connect(lambda *_: self.refresh())
+        left.addWidget(self.flt)
+        for txt, fn, tip in (("✚ Nowy występ w wybranym dniu", self.new_event, "Pusty zestaw z datą z kalendarza"),
+                             ("⛪ Nowa Msza w wybranym dniu", lambda: self.new_event(msza=True), "Zestaw na Mszę z datą z kalendarza")):
+            b = QPushButton(txt)
+            b.setToolTip(tip)
+            b.clicked.connect(fn)
+            left.addWidget(b)
+        left.addStretch(1)
+        lay.addLayout(left)
+        right = QVBoxLayout()
+        h = QLabel("📅 Kalendarz występów")
+        h.setStyleSheet("font-size: 20pt; font-weight: bold;")
+        right.addWidget(h)
+        self.table = QTableWidget(0, 7)
+        self.table.setHorizontalHeaderLabels(["", "Data", "Godz.", "Występ", "Rodzaj", "Miejsce", "Pieśni"])
+        self.table.verticalHeader().setVisible(False)
+        self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
+        self.table.setSelectionMode(QAbstractItemView.SingleSelection)
+        self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        self.table.horizontalHeader().setSectionResizeMode(3, QHeaderView.Stretch)
+        self.table.setStyleSheet("QTableWidget { font-size: 12pt; }")
+        self.table.itemDoubleClicked.connect(lambda *_: self.open_event())
+        right.addWidget(self.table, 1)
+        bar = __import__("modul_widoki").FlowLayout()
+        for txt, fn, tip in (("📂 Otwórz i edytuj", self.open_event, "Otwiera występ w zakładce Zestaw; pieśni – też w Tekstach, "
+                              "Slajdach, Nutach, Combo i Próbie"),
+                             ("▶ Pokaz", lambda: self.open_event(then='show'), "Otwiera i od razu pokazuje slajdy"),
+                             ("🎤 Próba", lambda: self.open_event(then='rehearsal'), "Otwiera i przechodzi do Próby"),
+                             ("📋 Plan", lambda: self.open_event(then='plan'), "Plan występu"),
+                             ("📱 Na telefon", lambda: self.open_event(then='phone'), "Zestaw na telefon / tablet"),
+                             ("✎ Dane występu", lambda: self._sel() and self.edit_event(self._sel()),
+                              "Data, godzina, okazja, miejsce, rodzaj, kto prowadzi, uwagi"),
+                             ("⧉ Duplikuj", self.duplicate, "Kopia występu (np. na kolejną niedzielę)"),
+                             ("✕ Usuń", self.delete, "Usuwa występ z bazy (pieśni zostają)")):
+            b = QPushButton(txt)
+            b.setToolTip(tip)
+            b.clicked.connect(fn)
+            if txt.startswith("📂"):
+                b.setObjectName("big")
+            bar.addWidget(b)
+        right.addLayout(bar)
+        lay.addLayout(right, 1)
+
+    def _events(self):
+        out = []
+        for z in self.mw.db.sets():
+            full = self.mw.db.get_set(z['id']) or {}
+            d = full.get('dane') or {}
+            meta = d.get('meta') or {}
+            n = sum(len(v) for v in (d.get('czesci') or {}).values()) if isinstance(d.get('czesci'), dict) else 0
+            out.append({'id': z['id'], 'nazwa': z['nazwa'] or '', 'data': z['data'] or '', 'godz': meta.get('godzina', ''),
+                        'opis': meta.get('opis', ''), 'prowadzi': meta.get('prowadzi', ''), 'okazja': meta.get('nazwa', ''),
+                        'rodzaj': meta.get('rodzaj') or ('inny' if (z['nazwa'] or '').startswith("♪") else 'msza'),
+                        'miejsce': meta.get('miejsce', ''), 'n': n})
+        return out
+
+    def refresh(self, day=False):
+        from PySide6.QtGui import QTextCharFormat
+        if day:
+            self.flt.blockSignals(True)
+            self.flt.setCurrentIndex(self.flt.findData('day'))
+            self.flt.blockSignals(False)
+        ev = self._events()
+        fmt = QTextCharFormat()                           # dni z występami – pogrubione i podkreślone w kalendarzu
+        self.cal.setDateTextFormat(QDate(), QTextCharFormat())
+        fmt.setFontWeight(QFont.Bold)
+        fmt.setFontUnderline(True)
+        fmt.setForeground(QColor("#7A2E3A"))
+        for e in ev:
+            try:
+                self.cal.setDateTextFormat(QDate.fromString(e['data'], "yyyy-MM-dd"), fmt)
+            except Exception:
+                pass
+        today = datetime.date.today().isoformat()
+        sel = self.cal.selectedDate().toString("yyyy-MM-dd")
+        y, m = self.cal.yearShown(), self.cal.monthShown()
+        f = self.flt.currentData()
+        if f == 'next':
+            ev = sorted([e for e in ev if e['data'] >= today], key=lambda e: (e['data'], e['godz']))
+        elif f == 'past':
+            ev = [e for e in ev if e['data'] < today]
+        elif f == 'day':
+            ev = [e for e in ev if e['data'] == sel]
+        elif f == 'month':
+            ev = sorted([e for e in ev if e['data'][:7] == f"{y:04d}-{m:02d}"], key=lambda e: (e['data'], e['godz']))
+        cur = getattr(self.mw, 'current_set_id', None)
+        self.table.setRowCount(len(ev))
+        for r, e in enumerate(ev):
+            try:
+                d = datetime.date.fromisoformat(e['data'])
+                dtxt = f"{['pon.', 'wt.', 'śr.', 'czw.', 'pt.', 'sob.', 'niedz.'][d.weekday()]} {d.day}.{d.month:02d}.{d.year}"
+            except ValueError:
+                dtxt = e['data']
+            if e['rodzaj'] == 'msza':                     # „Występ”: okazja zamiast powtórzonej daty i miejsca
+                what = _ui("Msza święta") + (f" – {e['okazja']}" if e['okazja'] else "")
+            else:
+                what = e['okazja'] or e['nazwa'].replace("♪ ", "").split(" – ")[0]
+            if e.get('opis') or e.get('prowadzi'):
+                what += "   📝"
+            cells = [dtxt, e['godz'], what, _ui("Msza") if e['rodzaj'] == 'msza' else _ui("zestaw"),
+                     e['miejsce'], str(e['n'])]
+            b = QToolButton()
+            b.setText("✎")
+            b.setAutoRaise(True)
+            b.setToolTip(_ui("Edytuj dane występu: data, godzina, okazja, miejsce, rodzaj, uwagi"))
+            b.setAccessibleName(_ui("Edytuj dane występu"))
+            b.clicked.connect(lambda _=False, zid=e['id']: self.edit_event(zid))
+            self.table.setCellWidget(r, 0, b)
+            it0 = self._TI("")
+            it0.setData(Qt.UserRole, e['id'])
+            self.table.setItem(r, 0, it0)
+            tip = "\n".join(x for x in (e.get('prowadzi') and _ui("Prowadzi") + ": " + e['prowadzi'], e.get('opis')) if x)
+            for c, t in enumerate(cells, 1):
+                it = self._TI(t)
+                it.setData(Qt.UserRole, e['id'])
+                if tip:
+                    it.setToolTip(tip)
+                if e['id'] == cur:
+                    fnt = it.font()
+                    fnt.setBold(True)
+                    it.setFont(fnt)
+                self.table.setItem(r, c, it)
+        from PySide6.QtWidgets import QHeaderView
+        hh = self.table.horizontalHeader()
+        for c in range(self.table.columnCount()):
+            hh.setSectionResizeMode(c, QHeaderView.Stretch if c == 3 else QHeaderView.ResizeToContents)
+
+    def edit_event(self, zid):
+        """Wszystkie dane występu w jednym oknie: rodzaj, okazja / nazwa, data, godzina, miejsce, okres i dzień
+        liturgiczny, kto prowadzi, uwagi. Zapis od razu do bazy (i do otwartego zestawu, jeśli to ten)."""
+        from PySide6.QtWidgets import QDateEdit, QTimeEdit, QPlainTextEdit
+        from PySide6.QtCore import QTime
+        import modul_liturgia
+        mw = self.mw
+        z = mw.db.get_set(zid)
+        if not z:
+            return
+        dane = z['dane'] or {}
+        meta = dict(dane.get('meta') or {})
+        meta.setdefault('rodzaj', 'inny' if (z['nazwa'] or '').startswith("♪") else 'msza')
+        meta.setdefault('data', z['data'] or datetime.date.today().isoformat())
+        d = QDialog(self)
+        d.setWindowTitle(_ui("Dane występu"))
+        f = QFormLayout(d)
+        kind = QComboBox()
+        kind.addItem(_ui("Msza"), 'msza')
+        kind.addItem(_ui("Bez okazji (koncert, próba, nabożeństwo)"), 'inny')
+        kind.setCurrentIndex(max(0, kind.findData(meta['rodzaj'])))
+        f.addRow(_ui("Rodzaj:"), kind)
+        name = QLineEdit(meta.get('nazwa', ''))
+        f.addRow(_ui("Okazja / nazwa:"), name)
+        date = QDateEdit(QDate.fromString(meta['data'], "yyyy-MM-dd"))
+        date.setCalendarPopup(True)
+        date.setDisplayFormat("ddd d.MM.yyyy")
+        date.setLocale(mw.m_date.locale())
+        f.addRow(_ui("Data:"), date)
+        tm = QTimeEdit(QTime.fromString(meta.get('godzina') or "10:00", "HH:mm"))
+        tm.setDisplayFormat("HH:mm")
+        f.addRow(_ui("Godzina:"), tm)
+        place = QComboBox()
+        place.setEditable(True)
+        place.setInsertPolicy(QComboBox.NoInsert)
+        place.addItems(mw.known_places())
+        place.setCurrentText(meta.get('miejsce', '').strip().rstrip(',;'))
+        place.lineEdit().setPlaceholderText(_ui("miejsce (kościół, kaplica)"))
+        prow = QHBoxLayout()
+        prow.addWidget(place, 1)
+        bpl = QPushButton(_ui("✎ Miejsca…"))
+        bpl.setToolTip(_ui("Lista miejsc: dodaj, zmień nazwę (także w zapisanych występach), usuń"))
+
+        def places():
+            cur = place.currentText().strip().rstrip(',;')
+            if mw.edit_places(d):
+                place.clear()
+                place.addItems(mw.known_places())
+                place.setCurrentText(mw.places_renamed.get(cur, cur))
+        bpl.clicked.connect(places)
+        prow.addWidget(bpl)
+        f.addRow(_ui("Miejsce:"), prow)
+        okres = QComboBox()
+        okres.setEditable(True)
+        okres.addItems(modul_liturgia.OKRESY)
+        okres.setCurrentText(meta.get('okres', ''))
+        f.addRow(_ui("Okres liturgiczny:"), okres)
+        day = QLineEdit(meta.get('dzien', ''))
+        day.setPlaceholderText(_ui("np. II Niedziela Adwentu"))
+        f.addRow(_ui("Dzień liturgiczny:"), day)
+        lead = QLineEdit(meta.get('prowadzi', ''))
+        lead.setPlaceholderText(_ui("kto prowadzi, organista, kantor…"))
+        f.addRow(_ui("Prowadzi:"), lead)
+        note = QPlainTextEdit(meta.get('opis', ''))
+        note.setPlaceholderText(_ui("uwagi do występu: zbiórka, strój, próba przed Mszą…"))
+        note.setMaximumHeight(110)
+        f.addRow(_ui("Uwagi:"), note)
+
+        def kind_ch():
+            m_ = kind.currentData() == 'msza'
+            name.setPlaceholderText(_ui("okazja, np. odpust, ślub, rocznica (nieobowiązkowo)") if m_
+                                    else _ui("nazwa, np. Koncert kolęd, Próba chóru"))
+            for w_ in (okres, day):
+                w_.setEnabled(m_)
+
+        def date_ch():                                    # nowa data – okres liturgiczny z daty
+            try:
+                okres.setCurrentText(modul_liturgia.okres_liturgiczny(date.date().toPython())['okres'])
+            except Exception:
+                pass
+        kind.currentIndexChanged.connect(kind_ch)
+        date.dateChanged.connect(lambda *_: date_ch())
+        kind_ch()
+        bb = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Cancel)
+        bb.accepted.connect(d.accept)
+        bb.rejected.connect(d.reject)
+        f.addRow(bb)
+        d.resize(560, d.sizeHint().height())
+        if not d.exec():
+            return
+        old_date = meta.get('data')
+        meta.update({'rodzaj': kind.currentData(), 'nazwa': name.text().strip(),
+                     'data': date.date().toString("yyyy-MM-dd"), 'godzina': tm.time().toString("HH:mm"),
+                     'miejsce': place.currentText().strip().rstrip(',;'), 'okres': okres.currentText().strip(),
+                     'dzien': day.text().strip(), 'prowadzi': lead.text().strip(), 'opis': note.toPlainText().strip()})
+        if meta['data'] != old_date and not day.isModified():
+            meta['dzien'] = ''                            # inny dzień – dzień liturgiczny z liturgii tej daty
+        title = mw.mass_title(meta=meta).replace("Msza święta – ", "")
+        if meta['rodzaj'] != 'msza':
+            title = "♪ " + title
+        mw.remember_place(meta['miejsce'])
+        dane['meta'] = meta
+        mw.db.save_set(zid, title, meta['data'], dane)
+        if getattr(mw, 'current_set_id', None) == zid:     # otwarty zestaw – te same dane w formularzu
+            mw._apply_meta(meta)
+            if meta['dzien']:
+                mw._mass_day = meta['dzien']
+            mw.setlist.set_kind(meta['rodzaj'])
+            mw._store_quiet()
+        mw.refresh_set_combo()
+        self.refresh()
+        mw.statusBar().showMessage(_ui_t("Zapisano dane występu: {a}", a=title.replace("♪ ", "")), 6000)
+
+    def _sel(self):
+        r = self.table.currentRow()
+        it = self.table.item(r, 0) if r >= 0 else None
+        return it.data(Qt.UserRole) if it else None
+
+    def open_event(self, then=None):
+        zid = self._sel()
+        if not zid:
+            QMessageBox.information(self, APP_NAME, _ui("Zaznacz występ w tabeli."))
+            return
+        mw = self.mw
+        mw.set_combo.setCurrentIndex(max(0, mw.set_combo.findData(zid)))
+        mw.load_saved_set()
+        mw.open_set_everywhere()
+        if then == 'show':
+            mw.present_setlist()
+        elif then == 'rehearsal':
+            mw.views.setCurrentIndex(mw.V_REHEARSAL)
+        elif then == 'plan':
+            mw.open_plan()
+        elif then == 'phone':
+            mw.export_html('set')
+        else:
+            mw.views.setCurrentIndex(mw.V_SET)
+
+    def new_event(self, msza=False):
+        mw = self.mw
+        d = self.cal.selectedDate()
+        if mw.set_entries() and QMessageBox.question(self, APP_NAME, _ui("Zacząć nowy występ? Bieżący zestaw zostaje w bazie, "
+                                                                        "jeśli był zapisany.")) != QMessageBox.Yes:
+            return
+        mw.current_set_id = None
+        mw.setlist.reset_parts()
+        mw.m_kind.setCurrentIndex(max(0, mw.m_kind.findData('msza' if msza else 'inny')))
+        mw.m_date.setDate(d)
+        if not msza:
+            mw.m_name.setText(_ui("Nowy występ"))
+        mw.store_set()
+        mw.open_set_everywhere()
+        if msza:
+            mw.open_mass_tab()
+        else:
+            mw.views.setCurrentIndex(mw.V_SET)
+
+    def duplicate(self):
+        zid = self._sel()
+        z = self.mw.db.get_set(zid) if zid else None
+        if not z:
+            return
+        d = self.cal.selectedDate().toString("yyyy-MM-dd")
+        dane = z['dane']
+        dane.setdefault('meta', {})['data'] = d
+        nid = self.mw.db.save_set(None, (z['nazwa'] or '') + " " + _ui("(kopia)"), d, dane)
+        self.mw.refresh_set_combo()
+        self.refresh()
+        self.mw.statusBar().showMessage(_ui_t("Kopia występu na dzień {a} (zmień datę w kalendarzu przed kopiowaniem).", a=d), 6000)
+
+    def delete(self):
+        zid = self._sel()
+        if not zid:
+            return
+        if QMessageBox.question(self, APP_NAME, _ui("Usunąć ten występ z bazy? Pieśni zostają.")) != QMessageBox.Yes:
+            return
+        self.mw.db.delete_set(zid)
+        if getattr(self.mw, 'current_set_id', None) == zid:
+            self.mw.current_set_id = None
+        self.mw.refresh_set_combo()
+        self.refresh()
+
+
+class SetTable(QTreeWidget):
+    """Zestaw jako tabela: Nr | Część Mszy | Pieśń | Śpiewnik | Aranżacja | Tonacja | Wykonawca | Uwagi.
+    Kolumna „Część Mszy” – dwuklik albo F2: wybór z listy albo własna nazwa. Bez Mszy – przeciąganie wierszy."""
+    reordered = Signal()
+    part_edited = Signal(int, str)                  # wiersz, nowa część
+    C_NR, C_PART, C_TITLE, C_BOOK, C_ARR, C_KEY, C_PERF, C_NOTES = range(8)
+    HEAD = ["Nr", "Część Mszy", "Pieśń", "Śpiewnik", "Aranżacja", "Tonacja", "Wykonawca", "Uwagi"]
+
+    def __init__(self):
+        super().__init__()
+        from PySide6.QtWidgets import QHeaderView, QStyledItemDelegate
+        self.setColumnCount(len(self.HEAD))
+        self.setHeaderLabels(self.HEAD)
+        self.setRootIsDecorated(False)
+        self.setIndentation(0)
+        self.setAlternatingRowColors(True)
+        self.setUniformRowHeights(True)
+        self.setSelectionMode(QAbstractItemView.SingleSelection)
+        self.setSelectionBehavior(QAbstractItemView.SelectRows)
+        self.setEditTriggers(QAbstractItemView.DoubleClicked | QAbstractItemView.EditKeyPressed)
+        self.invisibleRootItem().setFlags(Qt.ItemIsEnabled | Qt.ItemIsDropEnabled)
+        self.setDefaultDropAction(Qt.MoveAction)
+        h = self.header()
+        h.setStretchLastSection(False)
+        for c in range(len(self.HEAD)):
+            h.setSectionResizeMode(c, QHeaderView.Stretch if c in (self.C_TITLE, self.C_NOTES) else
+                                   QHeaderView.ResizeToContents)
+        table = self
+
+        class PartDelegate(QStyledItemDelegate):
+            def createEditor(self, parent, opt, idx):
+                if idx.column() != table.C_PART:
+                    return None
+                c = QComboBox(parent)
+                c.setEditable(True)
+                c.setProperty("i18n_no", True)
+                c.addItems([n for n, _ in MASS_PARTS])
+                c.lineEdit().setPlaceholderText("własna część…")
+                return c
+
+            def setEditorData(self, ed, idx):
+                ed.setCurrentText(idx.data() or "")
+                ed.lineEdit().selectAll()
+
+            def setModelData(self, ed, model, idx):
+                name = ed.currentText().strip()
+                if name and name != (idx.data() or ""):
+                    QTimer.singleShot(0, lambda r=idx.row(), n=name: table.part_edited.emit(r, n))
+
+        self._deleg = PartDelegate(self)
+        self.setItemDelegateForColumn(self.C_PART, self._deleg)
+
+    def dropEvent(self, e):
+        super().dropEvent(e)
+        root = self.invisibleRootItem()             # gdyby Qt zagnieździło wiersz w wierszu – wyjmij go
+        for i in range(root.childCount()):
+            it = root.child(i)
+            while it.childCount():
+                root.insertChild(i + 1, it.takeChild(0))
+        QTimer.singleShot(0, self.reordered.emit)
+
+    def count(self):
+        return self.topLevelItemCount()
+
+    def row_item(self, r):
+        return self.topLevelItem(r) if 0 <= r < self.count() else None
+
+    def currentRow(self):
+        it = self.currentItem()
+        return self.indexOfTopLevelItem(it) if it is not None else -1
+
+    def setCurrentRow(self, r):
+        it = self.row_item(r)
+        if it is not None:
+            self.setCurrentItem(it)
+            self.scrollToItem(it)
+
+
+class SetPage(QWidget):
+    """Prosty widok zestawu: po prostu ciąg pieśni (próba, koncert, nabożeństwo, Msza). Szczegóły – w widoku
+    zaawansowanym („⚙ Widok zaawansowany”): rodzaj, data, godzina, miejsce, części Mszy, zapisane zestawy."""
+
+    def __init__(self, mw):
+        super().__init__()
+        self.mw = mw
+        self.setObjectName("setPage")
+        self.setStyleSheet("#setPage QTreeWidget { font-size: 15pt; } #setPage QTreeWidget::item { padding: 4px 6px; "
+                           "border-right: 1px solid rgba(128,128,128,45); border-bottom: 1px solid rgba(128,128,128,45); }"
+                           " #setPage QTreeWidget::item:selected { background: palette(highlight); color: palette(highlighted-text); }"
+                           " #setPage QHeaderView::section { font-size: 11pt; font-weight: bold; padding: 4px 6px; } #setPage QPushButton { font-size: 13pt; padding: 6px 12px; }"
+                           " #setPage QLineEdit, #setPage QComboBox { font-size: 14pt; padding: 3px; }")
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(16, 12, 16, 8)
+        sel = QHBoxLayout()                          # wybór występu – na samej górze
+        lw = QLabel("📅 Występ:")
+        lw.setStyleSheet("font-size: 15pt; font-weight: bold;")
+        sel.addWidget(lw)
+        self.saved = QComboBox()
+        self.saved.setMinimumWidth(260)
+        self.saved.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+        self.saved.setMinimumContentsLength(12)
+        self.saved.setStyleSheet("font-size: 15pt; font-weight: bold;")
+        self.saved.setToolTip("Występy (zestawy) zapisane w bazie – wybierz, żeby otworzyć; pieśni otworzą się też "
+                              "w Tekstach, Slajdach, Nutach, Combo i Próbie")
+        self.saved.activated.connect(self._load_saved)
+        sel.addWidget(self.saved, 1)
+        for txt, fn, tip in (("✎ Dane występu", lambda: self.mw.edit_current_event(),
+                              "Data, godzina, okazja, miejsce, rodzaj, kto prowadzi, uwagi"),
+                             ("📅 Kalendarz", lambda: self.mw.views.setCurrentIndex(self.mw.V_EVENTS),
+                              "Kalendarz i tabela występów"),
+                             ("⛪ Msza", lambda: self.mw.open_mass_tab(), "Widok Mszy: części, liturgia dnia, psalm")):
+            b = QPushButton(txt)
+            b.setToolTip(tip)
+            b.clicked.connect(fn)
+            sel.addWidget(b)
+        lay.addLayout(sel)
+        top = QHBoxLayout()
+        self.head = QLabel()
+        self.head.setStyleSheet("font-size: 22pt; font-weight: bold;")
+        top.addWidget(self.head)
+        self.name = QLineEdit()
+        self.name.setPlaceholderText("nazwa zestawu, np. Koncert kolęd, Próba scholi")
+        self.name.editingFinished.connect(self._name_changed)
+        top.addWidget(self.name, 1)
+        lay.addLayout(top)
+        irow = QHBoxLayout()
+        self.when = QLabel()                        # Msza: dzień, godzina, miejsce
+        self.when.setStyleSheet("color: #7a6a55; font-weight: bold;")
+        irow.addWidget(self.when)
+        self.info = QLabel()
+        self.info.setStyleSheet("color: #7a6a55;")
+        irow.addWidget(self.info, 1)
+        lay.addLayout(irow)
+        body = QHBoxLayout()
+        self.lst = SetTable()
+        self.lst.itemDoubleClicked.connect(self._open)
+        self.lst.reordered.connect(self._dragged)
+        self.lst.part_edited.connect(self.set_part)
+        self.lst.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.lst.customContextMenuRequested.connect(self._menu)
+        body.addWidget(self.lst, 1)
+        side = QVBoxLayout()
+        for txt, fn, tip in (("＋ Dodaj pieśni…", self.add, "Wyszukaj i dodaj pieśni na koniec zestawu"),
+                             ("▲ Wyżej", lambda: self.move(-1), "Przesuń zaznaczoną pieśń wyżej (Ctrl+↑)"),
+                             ("▼ Niżej", lambda: self.move(1), "Przesuń zaznaczoną pieśń niżej (Ctrl+↓)"),
+                             ("↺ Zmień…", self.replace, "Zamień zaznaczoną pieśń na inną"),
+                             ("📝 Uwagi…", self.notes, "Wykonawca, tonacja, uwagi, na co zwrócić uwagę"),
+                             ("✕ Usuń", self.remove, "Usuń zaznaczoną pieśń z zestawu (pieśń zostaje w bazie)")):
+            b = QPushButton(txt)
+            b.setToolTip(tip)
+            b.clicked.connect(fn)
+            side.addWidget(b)
+        side.addSpacing(10)
+        self.part_box = QWidget()                   # Msza: część Mszy zaznaczonej pieśni – z listy albo własna
+        pr = QHBoxLayout(self.part_box)
+        pr.setContentsMargins(0, 0, 0, 0)
+        pr.addWidget(QLabel("Część Mszy:"))
+        self.part = QComboBox()
+        self.part.setEditable(True)
+        self.part.setProperty("i18n_no", True)
+        self.part.setInsertPolicy(QComboBox.NoInsert)
+        self.part.setToolTip("Wybierz część z listy albo wpisz własną (np. „Do Maryi”) i naciśnij Enter")
+        self.part.activated.connect(lambda *_: self._part_chosen())
+        self.part.lineEdit().returnPressed.connect(self._part_chosen)
+        pr.addWidget(self.part, 1)
+        b = QPushButton("✎ Części Mszy…")
+        b.setToolTip("Dodaj, usuń, przemianuj części Mszy; ich kolejność; które przyjmują kilka pieśni")
+        b.clicked.connect(self.edit_parts)
+        pr.addWidget(b)
+        side.addWidget(self.part_box)
+        side.addSpacing(6)
+        self.form = NotesForm(self.mw)
+        self.form.setMinimumWidth(340)
+        self.form.on_saved = self._notes_saved
+        side.addWidget(self.form)
+        side.addStretch(1)
+        body.addLayout(side)
+        lay.addLayout(body, 1)
+        self.lst.currentItemChanged.connect(lambda *_: self._row_changed(self.lst.currentRow()))
+        bar = __import__("modul_widoki").FlowLayout()
+        for txt, fn, tip in (("▶ Pokaż cały zestaw", lambda: self.mw.present_setlist(), "Pokaz slajdów wszystkich pieśni po kolei"),
+                             ("📱 Pilot zestawu", lambda: self.mw.open_pilot('zestaw'),
+                              "Kod QR dla telefonu prowadzącego: steruje pokazem tego zestawu na rzutniku "
+                              "(start, slajdy, czarny ekran, wybór pieśni z zestawu)"),
+                             ("🎼 Nuty na telefon", lambda: self.mw.open_pilot('nuty'),
+                              "Osobny kod QR dla muzyków: tekst, akordy i nuty pieśni z zestawu – tylko do czytania, "
+                              "bez sterowania pokazem"),
+                             ("💾 Zapisz zestaw", self.store, "Zapisuje zestaw w bazie (można go potem wczytać)"),
+                             ("✚ Nowy zestaw", self.new, "Pusty zestaw – zwykły ciąg pieśni"),
+                             ("📦 Materiały…", lambda: self.mw.export_package(), "Teksty, slajdy, nuty i nagrania do jednego folderu"),
+                             ("👥 Paczka dla zespołu…", lambda: self.mw.export_team_package(),
+                              "Jeden plik ZIP do wysłania scholi / chórowi: plan z tonacjami i uwagami, śpiewnik na telefon, "
+                              "nuty PDF, oryginalne pliki i nagrania, paczka .lcpak"),
+                             ("📱 Na telefon / tablet…", lambda: self.mw.export_html('set'),
+                              "Zestaw w jednym pliku HTML na telefon i tablet (bez internetu): zestaw z uwagami, slajdy, "
+                              "nuty, akordy i próba – głosy z nut z mikserem, tempem i frazami"),
+                             ("📖 Psalm i aklamacja z dnia…", lambda: (self.mw.day_texts_to_set(), self.refresh()),
+                              "Tekst psalmu responsoryjnego i aklamacji z dnia (z internetu albo wpisany) – jako pieśni do zestawu"),
+                             ("📋 Plan występu", lambda: self.mw.open_plan(), "Tabela do druku: pieśń, tonacja, wykonawca, uwagi"),
+                             ("📄 PDF…", lambda: self.mw.export_set_pdf('zestaw'),
+                              "Eksportuj zestaw w PDF: plan występu, teksty pieśni i nuty – w jednym pliku"),
+                             ("⚙ Widok zaawansowany", self.advanced,
+                              "Wszystkie szczegóły zestawu: rodzaj (Msza / bez okazji), data, godzina, miejsce, części Mszy, "
+                              "części stałe z jednej mszy, zapisane zestawy")):
+            b = QPushButton(txt)
+            b.setToolTip(tip)
+            if txt.startswith("▶"):
+                b.setObjectName("big")
+            b.clicked.connect(fn)
+            bar.addWidget(b)
+        lay.addLayout(bar)
+        for key, fn in (("Ctrl+Up", lambda: self.move(-1)), ("Ctrl+Down", lambda: self.move(1)), ("Delete", self.remove)):
+            sc = QShortcut(QKeySequence(key), self.lst)
+            sc.setContext(Qt.WidgetShortcut)
+            sc.activated.connect(fn)
+
+    # --- stan zestawu (drzewo w widoku zaawansowanym jest jedynym źródłem prawdy)
+    def _items(self):
+        return self.mw.setlist._dump()             # [(część, id, tytuł, uwagi)] w kolejności zestawu
+
+    def _rebuild(self, items, keep=None):
+        tree = self.mw.setlist
+        tree.reset_parts()
+        for part, sid, title, notes in items:
+            tree.add_song(part, sid, title, notes)
+        tree._update_labels()
+        self.mw.save_set()
+        self.refresh(keep)
+
+    def refresh(self, select=None):
+        mw = self.mw
+        msza = mw.set_kind() == 'msza'
+        self.head.setText(_ui("Zestaw na Mszę" if msza else "Zestaw pieśni"))
+        self.name.setVisible(not msza)
+        if not self.name.hasFocus():
+            self.name.setText(mw.m_name.text())
+        self.when.setText(mw.mass_title() if msza else "")
+        self.when.setVisible(msza)
+        self.info.setText(_ui("Pieśni w kolejności części Mszy. Część Mszy zmienisz dwuklikiem w kolumnie albo w polu po prawej – z listy lub własną." if msza else
+                              "Zwykły ciąg pieśni – przeciągnij, żeby zmienić kolejność; dwuklik – slajdy pieśni."))
+        self.lst.setDragDropMode(QAbstractItemView.NoDragDrop if msza else QAbstractItemView.InternalMove)
+        self.lst.setColumnHidden(SetTable.C_PART, not msza)
+        self.part_box.setVisible(msza)
+        cur = self.lst.currentRow() if select is None else select
+        self.lst.blockSignals(True)
+        self.lst.clear()
+        for k, (part, sid, title, notes) in enumerate(self._items()):
+            it = QTreeWidgetItem()
+            self._fill_row(it, k, part, sid, title, notes)
+            it.setFlags(Qt.ItemIsEnabled | Qt.ItemIsSelectable | (Qt.ItemIsEditable if msza else Qt.ItemIsDragEnabled))
+            self.lst.addTopLevelItem(it)
+        if not self.lst.count():
+            it = QTreeWidgetItem(["", "", _ui("Zestaw jest pusty – „＋ Dodaj pieśni…”.")])
+            it.setFlags(Qt.NoItemFlags)
+            self.lst.addTopLevelItem(it)
+        self.lst.blockSignals(False)
+        if self._items():
+            self.lst.setCurrentRow(max(0, min(cur, self.lst.count() - 1)))
+        self._row_changed(self.lst.currentRow())
+        self.saved.blockSignals(True)
+        self.saved.clear()
+        self.saved.addItem(_ui("(niezapisany)"), None)
+        for z in mw.db.sets():
+            self.saved.addItem(z['nazwa'] or z['data'], z['id'])
+        self.saved.setCurrentIndex(max(0, self.saved.findData(getattr(mw, 'current_set_id', None))))
+        self.saved.blockSignals(False)
+
+    def _fill_row(self, it, k, part, sid, title, notes):
+        mw = self.mw
+        sg = mw.db.get(sid) or {}
+        notes = notes or {}
+        arr = notes.get('aranzacja') or ""
+        if not arr and sid:
+            pref = preferred_arrangement(sg)
+            arr = f"({pref})" if pref else ""
+        key = notes.get('tonacja') or ""
+        if not key and sid:
+            try:
+                auto = mw.song_key(sid, notes.get('aranzacja') or None)[0]
+            except Exception:
+                auto = ""
+            key = f"({auto})" if auto else ""
+        rem = " · ".join(x for x in (notes.get('uwagi', ''), notes.get('zwroc', '')) if x).replace("\n", " ")
+        vals = [f"{k + 1}.", part, title, sg.get('spiewnik') or "", arr, key, notes.get('wykonawca', ''), rem]
+        for c, v in enumerate(vals):
+            it.setText(c, v)
+        it.setData(0, Qt.UserRole, sid)
+        for c in (SetTable.C_ARR, SetTable.C_KEY):
+            if it.text(c).startswith("("):
+                it.setForeground(c, self.palette().placeholderText().color())
+                it.setToolTip(c, _ui("w nawiasie – z nut / preferowana aranżacja (nie wpisane w zestawie)"))
+        it.setToolTip(SetTable.C_TITLE, notes_text(notes) if notes else "")
+        it.setToolTip(SetTable.C_NOTES, notes_text(notes) if notes else "")
+        it.setToolTip(SetTable.C_PART, _ui("Dwuklik – zmień część Mszy (z listy albo własna)"))
+
+    def _row(self):
+        r = self.lst.currentRow()
+        return r if 0 <= r < len(self._items()) else None
+
+    def _target(self, r):
+        items = self._items()
+        part = items[r][0]
+        return (part, sum(1 for e in items[:r] if e[0] == part)), items[r][1]
+
+    def _row_changed(self, r):
+        if r is None or not 0 <= r < len(self._items()):
+            self.part.setEnabled(False)
+            self.form.set_target(None)
+            self.form.head.setText(_ui("Uwagi – zaznacz pieśń w zestawie"))
+            return
+        target, sid = self._target(r)
+        self.part.setEnabled(True)
+        self.part.blockSignals(True)
+        self.part.clear()
+        self.part.addItems([n for n, _ in MASS_PARTS])
+        self.part.setCurrentText(target[0])
+        self.part.blockSignals(False)
+        self.form.set_target(target, sid)
+        self.form.head.setText(_ui_t("Uwagi: {a}", a=self._items()[r][2]))
+
+    def _notes_saved(self):
+        r = self._row()
+        if r is None:
+            return
+        part, sid, title, notes = self._items()[r]
+        it = self.lst.row_item(r)
+        if it is not None:
+            self._fill_row(it, r, part, sid, title, notes)
+
+    # --- część Mszy
+    def _part_chosen(self):
+        r = self._row()
+        if r is not None:
+            self.set_part(r, self.part.currentText())
+
+    def set_part(self, r, name):
+        """Przenieś pieśń z wiersza r do części name; nowa nazwa → nowa część Mszy (za obecną częścią)."""
+        name = (name or "").strip()
+        items = self._items()
+        if not name or not 0 <= r < len(items) or self.mw.set_kind() != 'msza' or items[r][0] == name:
+            return
+        if name not in [n for n, _ in MASS_PARTS]:
+            parts = list(MASS_PARTS)
+            names = [n for n, _ in parts]
+            k = names.index(items[r][0]) + 1 if items[r][0] in names else len(parts)
+            parts.insert(k, (name, True))
+            self.mw.v_mass._store_parts(parts)
+            items = self._items()
+        moved = (name,) + tuple(items[r][1:])
+        if not MASS_MULTI.get(name, True) and any(e[0] == name for e in items):
+            old = next(e for e in items if e[0] == name)
+            if QMessageBox.question(self, APP_NAME, _ui_t("Część „{a}” przyjmuje jedną pieśń. Zastąpić „{b}”?",
+                                                          a=name, b=old[2])) != QMessageBox.Yes:
+                self.refresh(r)
+                return
+        rest = items[:r] + items[r + 1:]
+        self._rebuild(rest + [moved])
+        new = self._items()
+        self.refresh(next((k for k, e in enumerate(new) if e[0] == name and e[1] == moved[1]), r))
+
+    def edit_parts(self):
+        self.mw.v_mass.edit_parts()
+        self.refresh()
+
+    # --- działania
+    def _name_changed(self):
+        if self.mw.m_name.text() != self.name.text():
+            self.mw.m_name.setText(self.name.text())
+            self.mw.save_set()
+
+    def _pick(self, title, multi=True):
+        """Okno wyszukiwania pieśni → [id…] (Ctrl/Shift – kilka naraz)."""
+        mw = self.mw
+        d = QDialog(self)
+        d.setWindowTitle(title)
+        lay = QVBoxLayout(d)
+        q = QLineEdit()
+        q.setPlaceholderText("Szukaj: tytuł albo słowa pieśni…")
+        row = QHBoxLayout()
+        row.addWidget(q, 1)
+        src = source_combo(mw.db, mw.settings.value("mass_src_filter", None))
+        row.addWidget(src)
+        lay.addLayout(row)
+        lst = QListWidget()
+        lst.setSelectionMode(QAbstractItemView.ExtendedSelection if multi else QAbstractItemView.SingleSelection)
+        lay.addWidget(lst, 1)
+        hint = QLabel("Ctrl+klik / Shift+klik – kilka pieśni naraz. Dwuklik – dodaj jedną." if multi else "Dwuklik – wybierz.")
+        hint.setStyleSheet("color: gray;")
+        lay.addWidget(hint)
+
+        def fill():
+            lst.clear()
+            mw.settings.setValue("mass_src_filter", src.currentData())
+            for r in mw.db.search(q.text(), source=src.currentData()):
+                li = QListWidgetItem(r['title'] + (f"   · {r['spiewnik']}" if r['spiewnik'] else ""))
+                li.setData(Qt.UserRole, r['id'])
+                lst.addItem(li)
+        q.textChanged.connect(fill)
+        src.currentIndexChanged.connect(fill)
+        fill()
+        bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        bb.button(QDialogButtonBox.Ok).setText("Dodaj" if multi else "Wybierz")
+        bb.accepted.connect(d.accept)
+        bb.rejected.connect(d.reject)
+        lst.itemDoubleClicked.connect(lambda _: d.accept())
+        lay.addWidget(bb)
+        d.resize(560, 640)
+        if not d.exec():
+            return []
+        return [i.data(Qt.UserRole) for i in lst.selectedItems()] or ([lst.currentItem().data(Qt.UserRole)]
+                                                                       if lst.currentItem() else [])
+
+    def add(self):
+        mw = self.mw
+        ids = self._pick("Dodaj pieśni do zestawu")
+        if not ids:
+            return
+        items = self._items()
+        for sid in ids:
+            sg = mw.db.get(sid)
+            if sg:
+                part = FREE_PART if mw.set_kind() != 'msza' else (guess_mass_part(sg) or "Przed mszą")
+                mw.setlist.add_song(part, sid, sg['title'])
+        mw.setlist._update_labels()
+        mw.save_set()
+        new = self._items()
+        self.refresh(next((k for k, e in enumerate(new) if e[1] == ids[-1] and e not in items), len(new) - 1))
+
+    def move(self, d):
+        r = self._row()
+        items = self._items()
+        if r is None or not 0 <= r + d < len(items):
+            return
+        a, b = items[r], items[r + d]
+        if a[0] == b[0]:
+            items[r], items[r + d] = b, a
+        else:                                       # Msza: na granicy części pieśń przechodzi do sąsiedniej części
+            items[r] = (b[0],) + a[1:]
+            if MASS_MULTI.get(b[0], True) is False:
+                return
+            r -= d
+        self._rebuild(items, r + d)
+
+    def _dragged(self, *_):
+        if self.mw.set_kind() == 'msza':
+            self.refresh()
+            return
+        by_sid = {}
+        for e in self._items():
+            by_sid.setdefault(e[1], []).append(e)
+        order = []
+        for i in range(self.lst.count()):
+            sid = self.lst.row_item(i).data(0, Qt.UserRole)
+            if sid in by_sid and by_sid[sid]:
+                order.append(by_sid[sid].pop(0))
+        self._rebuild(order, self.lst.currentRow())
+
+    def remove(self):
+        r = self._row()
+        if r is None:
+            return
+        items = self._items()
+        del items[r]
+        self._rebuild(items, min(r, len(items) - 1))
+
+    def replace(self):
+        r = self._row()
+        if r is None:
+            return
+        ids = self._pick("Zamień na inną pieśń", multi=False)
+        sg = self.mw.db.get(ids[0]) if ids else None
+        if not sg:
+            return
+        items = self._items()
+        part, _, _, notes = items[r]
+        items[r] = (part, sg['id'], sg['title'], notes)
+        self._rebuild(items, r)
+
+    def notes(self):
+        r = self._row()
+        if r is None:
+            return
+        part = self._items()[r][0]
+        j = sum(1 for e in self._items()[:r] if e[0] == part)
+        self.mw.v_mass.edit_notes(part, j)
+        self.refresh(r)
+
+    def _open(self, it, col=-1):
+        if it is None or (col == SetTable.C_PART and self.mw.set_kind() == 'msza'):
+            return                                  # dwuklik w kolumnie „Część Mszy” – edycja części
+        sid = it.data(0, Qt.UserRole)
+        if sid:
+            self.mw._go_slides(sid)
+
+    def _menu(self, pos):
+        if self._row() is None:
+            return
+        m = QMenu(self)
+        m.addAction("🖥 Slajdy tej pieśni", lambda: self._open(self.lst.currentItem()))
+        m.addAction("✎ Edytuj pieśń", lambda: self.mw._go_edit(self.lst.currentItem().data(0, Qt.UserRole)))
+        if self.mw.set_kind() == 'msza':
+            pm = m.addMenu("⛪ Część Mszy")
+            r = self._row()
+            for n, _ in MASS_PARTS:
+                a = pm.addAction(n, lambda n=n, r=r: self.set_part(r, n))
+                a.setCheckable(True)
+                a.setChecked(n == self._items()[r][0])
+            pm.addSeparator()
+            pm.addAction("✎ Własna część…", lambda: self.lst.editItem(self.lst.currentItem(), SetTable.C_PART))
+            pm.addAction("✎ Części Mszy…", self.edit_parts)
+        m.addSeparator()
+        m.addAction("▲ Wyżej", lambda: self.move(-1))
+        m.addAction("▼ Niżej", lambda: self.move(1))
+        m.addAction("↺ Zmień na inną…", self.replace)
+        m.addAction("📝 Uwagi…", self.notes)
+        m.addAction("✕ Usuń z zestawu", self.remove)
+        m.exec(self.lst.mapToGlobal(pos))
+
+    def store(self):
+        self._name_changed()
+        self.mw.store_set()
+        self.refresh()
+
+    def new(self):
+        mw = self.mw
+        before = mw.set_entries()
+        mw.new_set()
+        if before and mw.set_entries():             # „Nie” w pytaniu o nowy zestaw
+            return
+        if mw.set_kind() != 'inny':                 # nowy zestaw z tej zakładki – zwykły ciąg pieśni
+            mw.m_kind.setCurrentIndex(max(0, mw.m_kind.findData('inny')))
+            mw._kind_changed()
+        mw.m_name.setText("")
+        mw.save_set()
+        self.refresh()
+        self.name.setFocus()
+
+    def _load_saved(self, *_):
+        mw = self.mw
+        zid = self.saved.currentData()
+        if not zid:
+            return
+        mw.set_combo.setCurrentIndex(max(0, mw.set_combo.findData(zid)))
+        mw.load_saved_set()
+        mw.open_set_everywhere()
+        self.refresh(0)
+
+    def advanced(self):
+        self._name_changed()
+        self.mw._go_set_adv()
+
+
 class MassSetTree(QTreeWidget):
     """Zestaw na Mszę: części (stałe nagłówki) i pieśni pod nimi. Pieśni przeciąga się między częściami;
     część stała (np. Kyrie) przyjmuje jedną pozycję – nowa zastępuje poprzednią."""
@@ -3509,7 +5840,7 @@ class MassSetTree(QTreeWidget):
     def _update_labels(self):
         for name, it in self.parts.items():
             n = it.childCount()
-            label = {"Psalm": "Psalm – melodia", "Alleluja": "Alleluja – melodia aklamacji"}.get(name, name)
+            label = {"Psalm": "Psalm – melodia i tekst", "Alleluja": "Alleluja – melodia i tekst"}.get(name, name)
             it.setText(0, label if n == 0 or not MASS_MULTI[name] else f"{label}  ({n})")
             it.setForeground(0, QColor(170, 40, 40) if name in ORDINARY else
                              self.palette().text().color() if n else self.palette().placeholderText().color())
@@ -3536,6 +5867,126 @@ class MassSetTree(QTreeWidget):
         self.changed.emit()
 
 
+ATT_SHORT = {'add': "＋ Dodaj pliki", 'bulk': "📎 Hurtem", 'view': "👁 Podgląd", 'open': "↗ Otwórz", 'save': "⤓ Zapisz jako",
+             'midi': "🎧 Głosy (MIDI)", 'del': "✕ Usuń", 'search': "🔎 Szukaj nut", 'lyrics': "Słowa z nut",
+             'omr': "Rozpoznaj skan", 'melody': "🎼 Edytor melodii", 'desc': "Opis / aranżacja", 'merge': "Połącz pieśni",
+             'move': "➜ Jako nowa pieśń"}
+
+
+def scroll_wrap(w, horizontal=True):
+    """Widżet w obszarze przewijania – na małym ekranie da się przewinąć zamiast ściskać."""
+    sa = QScrollArea()
+    sa.setWidget(w)
+    sa.setWidgetResizable(True)
+    sa.setFrameShape(QFrame.NoFrame)
+    if not horizontal:
+        sa.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+    return sa
+
+
+class Fold(QWidget):
+    """Część okna z nagłówkiem: kliknięcie zwija / rozwija (stan zapamiętany), zawartość się przewija."""
+
+    def __init__(self, title, content, key, settings, default_open=True, scroll=True):
+        super().__init__()
+        self.qs, self.key = settings, key
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(0)
+        self.head = QToolButton()
+        self.head.setText(title)
+        self.head.setCheckable(True)
+        self.head.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
+        self.head.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        self.head.setStyleSheet("QToolButton { font-weight: bold; text-align: left; border: none; "
+                                "border-bottom: 1px solid #c9b896; padding: 3px; }")
+        self.head.setToolTip("Kliknij, żeby zwinąć albo rozwinąć")
+        lay.addWidget(self.head)
+        self.body = scroll_wrap(content, horizontal=False) if scroll else content
+        lay.addWidget(self.body, 1)
+        on = settings.value(f"fold/{key}", default_open, type=bool) if settings is not None else default_open
+        self.head.toggled.connect(self._set)
+        self.head.setChecked(on)
+        self._set(on)
+
+    def _set(self, on):
+        self.body.setVisible(on)
+        self.head.setArrowType(Qt.DownArrow if on else Qt.RightArrow)
+        self.setMaximumHeight(16777215 if on else self.head.sizeHint().height() + 2)
+        if self.qs is not None:
+            self.qs.setValue(f"fold/{self.key}", on)
+
+
+class PagesView(QScrollArea):
+    """Strony nut (JPEG/PNG) jedna pod drugą, dopasowane do szerokości – podgląd obok edytora."""
+
+    def __init__(self):
+        super().__init__()
+        self.setWidgetResizable(True)
+        self.setStyleSheet("QScrollArea { background: #6a6a6a; }")
+        self.inner = QWidget()
+        self.lay = QVBoxLayout(self.inner)
+        self.lay.setAlignment(Qt.AlignHCenter | Qt.AlignTop)
+        self.setWidget(self.inner)
+        self.pix = []
+        self.msg = QLabel()
+        self.msg.setWordWrap(True)
+        self.msg.setStyleSheet("color: white; padding: 6px;")
+
+    def set_pages(self, pages, msg=""):
+        while self.lay.count():
+            it = self.lay.takeAt(0)
+            if it.widget() and it.widget() is not self.msg:
+                it.widget().deleteLater()
+        self.pix = []
+        self.msg = QLabel(msg)
+        self.msg.setWordWrap(True)
+        self.msg.setStyleSheet("color: white; padding: 6px;")
+        self.msg.setVisible(bool(msg))
+        self.lay.addWidget(self.msg)
+        for data in pages:
+            pm = QPixmap()
+            pm.loadFromData(data)
+            if pm.isNull():
+                continue
+            lab = QLabel()
+            lab.setAlignment(Qt.AlignCenter)
+            self.pix.append((pm, lab))
+            self.lay.addWidget(lab)
+        self._fit()
+        self.verticalScrollBar().setValue(0)
+
+    def _fit(self):
+        w = max(100, self.viewport().width() - 24)
+        for pm, lab in self.pix:
+            lab.setPixmap(pm.scaledToWidth(w, Qt.SmoothTransformation))
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        self._fit()
+
+
+def make_foldable(gb, key, settings):
+    """Ramka (QGroupBox) zwijana kliknięciem w jej tytuł (pole wyboru przy tytule = rozwinięta)."""
+    if gb.isCheckable():
+        return
+    gb.setCheckable(True)
+    gb.setToolTip((gb.toolTip() + "\n" if gb.toolTip() else "") + "Odznacz pole przy tytule, żeby zwinąć tę część")
+
+    def apply(on):
+        for ch in gb.findChildren(QWidget, options=Qt.FindDirectChildrenOnly):
+            ch.setVisible(on)
+        gb.setMaximumHeight(16777215 if on else gb.fontMetrics().height() + 14)
+        settings.setValue(f"fold/{key}", on)
+    on = settings.value(f"fold/{key}", True, type=bool)
+    gb.setChecked(on)
+    gb.toggled.connect(apply)
+    gb.toggled.connect(lambda _: gb.setEnabled(True))
+    apply(on)
+    for ch in gb.findChildren(QWidget, options=Qt.FindDirectChildrenOnly):
+        ch.setEnabled(True)
+
+
 class MainWindow(QMainWindow):
     _conv_done = Signal(int, bytes, bytes, bytes)          # konwersja MuseScore zakończona (z wątku w tle)
     ALL = "— wszystkie —"
@@ -3554,8 +6005,15 @@ class MainWindow(QMainWindow):
         self.yt_player = None
         self.midi_dialogs = []
         self.pilot = None
+        self.pilot_set = False                      # pilot zestawu: przed pokazem telefon widzi slajdy zestawu
+        self._pilot_set_deck = (None, [])
         self._pilot_ver = None
         self.pilot_timer = QTimer(self, interval=300, timeout=self.pilot_publish)
+        self._thumb_job = None                      # miniatury dla pilota rysowane po kilka, bez zatrzymywania pokazu
+        self._pilot_set_cache = (None, None, None)  # dane zestawu dla pilota (liczone tylko po zmianie zestawu)
+        self._pilot_song_cache = (0, None, [])      # bieżąca pieśń dla pilota (do zmiany pieśni)
+        self.combo_timer = QTimer(self, singleShot=True, interval=250, timeout=self._combo_sync)
+        self.thumb_timer = QTimer(self, interval=10, timeout=self._pilot_thumb_step)
         self._conv_done.connect(self._on_conv_done)
         self.setAcceptDrops(True)
         self.rebuild_timer = QTimer(self, singleShot=True, interval=250, timeout=self.rebuild_deck)
@@ -3566,9 +6024,26 @@ class MainWindow(QMainWindow):
         self.restore_set()
         self.new_song(ask=False)
         self.resize(1440, 900)
-        v = self.settings.value("view2", self.V_START, type=int)
+        v = self.settings.value("view6", -1, type=int)
+        v5 = self.settings.value("view5", -1, type=int)
+        if v < 0 and v5 >= 0:                       # zapis z 0.44–0.52: inna kolejność zakładek, bez „Występów”
+            v = {0: 0, 1: 1, 2: 2, 3: 3, 4: 6, 5: 7, 6: 5, 7: 8, 8: 9}.get(v5, 0)
+        v4 = self.settings.value("view4", -1, type=int)
+        if v < 0 and v4 >= 0:                       # zapis z 0.40–0.43
+            v = {0: 0, 1: 1, 2: 2, 3: 3, 4: 6, 5: 5, 6: 8, 7: 9}.get(v4, 0)
+        if v < 0 and False:                                   # zapis ze starszych wersji: bez „Combo” (0.40) / bez „Zestawu”
+            v3 = self.settings.value("view3", -1, type=int)
+            if v3 >= 0:
+                v = v3 + 2 if v3 >= self.V_COMBO else v3
+            else:
+                v = self.settings.value("view2", self.V_START, type=int)
+                v = v + 3 if v >= self.V_COMBO else v
+        if v == self.V_MASS and not self.views.isTabVisible(self.V_MASS):
+            v = self.V_SET
         self.views.setCurrentIndex(v if 0 <= v < self.views.count() else self.V_START)
         self._view_changed(self.views.currentIndex())
+        if self.settings.value("dostepny_start", False, type=bool):    # osoba niewidoma: od razu tryb dostępny
+            QTimer.singleShot(400, self.open_accessible)
 
     # ================= budowa interfejsu =================
     def _build_ui(self):
@@ -3608,8 +6083,10 @@ class MainWindow(QMainWindow):
                          "(bez zaznaczenia – do części rozpoznanej z tagów, np. „komunia”).")
         b_add.clicked.connect(self.add_to_set)
         ll.addWidget(b_add)
-        gb = QGroupBox("Zestaw – przeciągaj pieśni, aby zmienić kolejność lub część Mszy")
+        gb = QWidget()                             # zestaw – osobna, zwijana część lewej kolumny
+        gb.setToolTip("Zestaw – przeciągaj pieśni, aby zmienić kolejność lub część Mszy")
         gl = QVBoxLayout(gb)
+        gl.setContentsMargins(4, 4, 4, 4)
         zh = QHBoxLayout()
         zh.addWidget(QLabel("Zestaw:"))
         self.set_combo = QComboBox()
@@ -3648,6 +6125,7 @@ class MainWindow(QMainWindow):
         self.m_time.setDisplayFormat("HH:mm")
         self.m_place = QLineEdit()
         self.m_place.setPlaceholderText("miejsce (kościół, kaplica)")
+        QTimer.singleShot(0, lambda: self.m_place.setCompleter(QCompleter(self.known_places(), self.m_place)))
         dh.addWidget(self.m_date)
         dh.addWidget(self.m_time)
         dh.addWidget(self.m_place, 1)
@@ -3675,6 +6153,7 @@ class MainWindow(QMainWindow):
         for w_ in (self.m_time, ):
             w_.timeChanged.connect(self.save_set)
         self.m_place.textEdited.connect(self.save_set)
+        self.m_place.editingFinished.connect(lambda: self.remember_place(self.m_place.text()))
         self.m_okres.currentTextChanged.connect(self.save_set)
         mh = QHBoxLayout()
         lab_cs = QLabel("Części stałe:")
@@ -3699,7 +6178,7 @@ class MainWindow(QMainWindow):
                    ("PDF", lambda: self.export_set('pdf')), ("PPTX", lambda: self.export_set('pptx')),
                    ("DOCX", lambda: self.export_set('docx')), ("HTML (telefon)", lambda: self.export_html('set')),
                    ("📦 Materiały…", self.export_package), ("♿ Dla niewidomych…", self.export_blind),
-                   ("📝 Uwagi…", self._notes_selected), ("📋 Plan dla muzyków", self.open_plan)]
+                   ("📝 Uwagi…", self._notes_selected), ("📋 Plan występu", self.open_plan)]
         for i, (txt, fn) in enumerate(buttons):
             b = QPushButton(txt)
             b.clicked.connect(fn)
@@ -3719,22 +6198,39 @@ class MainWindow(QMainWindow):
         self.sep_chk.toggled.connect(lambda v: self.settings.setValue("separator", v))
         gl.addLayout(g)
         gl.addWidget(self.sep_chk)
-        ll.addWidget(gb, 3)
+        lsp = QSplitter(Qt.Vertical)               # lewa kolumna: pieśni / zestaw – przesuwane i zwijane
+        lsp.addWidget(Fold("🔎 Pieśni w bazie", left, "adv_piesni", self.settings))
+        lsp.addWidget(Fold("🎶 Zestaw – przeciągaj pieśni, aby zmienić kolejność lub część Mszy", gb, "adv_zestaw",
+                           self.settings))
+        lsp.setSizes([420, 480])
+        left = lsp
+        self._splits = {'adv_left': lsp}
 
         # ---- środek: zakładki edytora
         self.tabs = QTabWidget()
-        self.tabs.addTab(self._build_text_tab(), "Tekst")
-        self.tabs.addTab(self._build_cfg_tab(), "Wygląd slajdów")
-        self.tabs.addTab(self._build_chords_tab(), "Akordy")
-        self.tabs.addTab(self._build_media_tab(), "Nuty, wersje i nagrania")
+        self.tabs.addTab(scroll_wrap(self._build_text_tab()), "Tekst")       # każda zakładka przewija się
+        self.tabs.addTab(scroll_wrap(self._build_cfg_tab()), "Wygląd slajdów")
+        self.tabs.addTab(scroll_wrap(self._build_chords_tab()), "Akordy")
+        self.tabs.addTab(scroll_wrap(self._build_media_tab()), "Nuty, wersje i nagrania")
+        for k, gbx in enumerate(self.tabs.findChildren(QGroupBox)):      # ramki w zakładkach – zwijane
+            make_foldable(gbx, f"adv_gb_{k}_{fold(gbx.title())[:30]}", self.settings)
 
         # ---- prawa: podgląd + miniatury
-        right = QWidget()
-        rl = QVBoxLayout(right)
-        rl.setContentsMargins(4, 4, 4, 4)
+        right = QSplitter(Qt.Vertical)             # prawa kolumna: podgląd / miniatury – przesuwane
+        self._splits['adv_right'] = right
         self.view = SlideView()
-        rl.addWidget(self.view, 3)
+        self.side_tabs = QTabWidget()               # podgląd: slajd albo nuty klikniętego pliku
+        self.side_tabs.setDocumentMode(True)
+        self.side_tabs.addTab(self.view, "Slajd")
+        self.score_view = PagesView()
+        self.side_tabs.addTab(self.score_view, "Nuty")
+        self._prev_cache = {}
+        right.addWidget(self.side_tabs)
+        tw = QWidget()
+        rl = QVBoxLayout(tw)
+        rl.setContentsMargins(4, 4, 4, 4)
         self.info = QLabel()
+        self.info.setWordWrap(True)
         rl.addWidget(self.info)
         self.thumbs = QListWidget()
         self.thumbs.setViewMode(QListWidget.IconMode)
@@ -3744,12 +6240,26 @@ class MainWindow(QMainWindow):
         self.thumbs.setSpacing(4)
         self.thumbs.currentRowChanged.connect(self.on_thumb)
         rl.addWidget(self.thumbs, 2)
+        right.addWidget(tw)
+        right.setSizes([500, 300])
 
         sp = QSplitter()
         sp.addWidget(left)
         sp.addWidget(self.tabs)
         sp.addWidget(right)
         sp.setSizes([320, 520, 600])
+        for w_ in (left, self.tabs, right):
+            w_.setMinimumWidth(120)
+        self._splits['adv_main'] = sp
+        for key, spl in self._splits.items():       # położenie przegródek – zapamiętane
+            spl.setChildrenCollapsible(True)
+            st = self.settings.value(f"split/{key}")
+            if st is not None:
+                try:
+                    spl.restoreState(st)
+                except Exception:
+                    pass
+            spl.splitterMoved.connect(lambda *_, k=key, spl=spl: self.settings.setValue(f"split/{k}", spl.saveState()))
         self.advanced = sp
         self._build_views()
         # stopka na każdej zakładce: licencja (kliknięcie – „O programie i licencja”)
@@ -3757,17 +6267,21 @@ class MainWindow(QMainWindow):
             from modul_i18n import tr as _t
         except Exception:
             _t = lambda x: x
-        lic = QLabel(f"<a href='about' style='color:#7a6a55; text-decoration:none'>{APP_NAME} {VERSION} · "
+        lic = QLabel(f"<a href='about' style='color:#7a6a55; text-decoration:none'>{APP_NAME} {VERSION} ({_t('wersja ' + VERSION_LINE)}) · "
                      + _t("wolne oprogramowanie – licencja GNU GPL 3.0") + " · " + _t("ikona CC BY-SA 4.0") + " · "
                      + _t("ikony Font Awesome CC BY 4.0") + " · " + _t("teksty i nuty – prawa ich autorów")
                      + "</a> · <a href='copy' style='color:#7A2E3A'>" + _t("prawa autorskie i dobre źródła") + "</a>")
         lic.setToolTip("O programie i licencja · prawa autorskie do pieśni")
+        lic.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)   # przy wąskim oknie – ucięta, nie poszerza okna
+        lic.setMinimumWidth(0)
         lic.linkActivated.connect(lambda k: self.copyright_info() if k == 'copy' else self.about())
         self.statusBar().addPermanentWidget(lic)
         # listy, których tekst program odczytuje jako wartość (wygląd slajdów, okres) – nie tłumaczyć
         for c in list(getattr(self, 'w', {}).values()) + [getattr(self, 'm_okres', None)]:
             if isinstance(c, QComboBox):
                 c.setProperty("i18n_no", True)
+        if 'kolor_lit' in getattr(self, 'w', {}):
+            self.w['kolor_lit'].setProperty("i18n_no", False)       # wartość w danych – napisy można tłumaczyć
 
     def _build_text_tab(self):
         w = QWidget()
@@ -3817,11 +6331,11 @@ class MainWindow(QMainWindow):
         g = QGridLayout(box)
         self.w = {}
 
-        def chk(key, label, r, c):
+        def chk(key, label, r, c, span=1):
             x = QCheckBox(label)
             x.toggled.connect(self.on_edit)
             self.w[key] = x
-            g.addWidget(x, r, c)
+            g.addWidget(x, r, c, 1, span)
 
         self.w['format'] = QComboBox()
         self.w['format'].addItems(['16:9', '4:3'])
@@ -3845,6 +6359,13 @@ class MainWindow(QMainWindow):
         for key in ('kolor_tekstu', 'kolor_refrenu', 'kolor_tla'):
             self.w[key] = ColorButton()
             self.w[key].changed.connect(self.on_edit)
+        self.w['kolor_lit'] = QComboBox()
+        for key_, lab_ in LIT_NAMES:
+            self.w['kolor_lit'].addItem(lab_, key_)
+        self.w['kolor_lit'].setToolTip("Ramka w kolorze liturgicznym (bez obrazu tła – także ciemne tło w tym kolorze). "
+                                       "„Kolor okresu” – z daty zestawu: fiolet, biel, zieleń, róż w Gaudete i Laetare, "
+                                       "czerwień w Niedzielę Palmową, Wielki Piątek i Zesłanie Ducha Świętego.")
+        self.w['kolor_lit'].currentIndexChanged.connect(self._lit_changed)
         self.bg_combo = QComboBox()
         self.bg_combo.setIconSize(QSize(64, 36))
         self.fill_bg_combo()
@@ -3865,6 +6386,9 @@ class MainWindow(QMainWindow):
         g.addLayout(hl3, r, 2, 1, 2)
         r += 1
         chk('wersaliki', "WERSALIKI – tekst slajdów wielkimi literami", r, 0)
+        chk('tytuly_czesci', "Tytuły części [w nawiasie] małą czcionką nad słowami", r, 1, 3)
+        self.w['tytuly_czesci'].setToolTip("Np. „[Kondakion wstępny] O, Waleczna…” – w tekście pieśni tytuł w nawiasie "
+                                           "kwadratowym przy słowie, od którego część się zaczyna")
         r += 1
         chk('refren_osobno', "Refren na osobnym slajdzie", r, 0)
         chk('powtarzaj_refren', "Powtarzaj refren", r, 1)
@@ -3892,6 +6416,9 @@ class MainWindow(QMainWindow):
             hl2.addWidget(self.w[key])
         hl2.addStretch()
         g.addLayout(hl2, r, 2, 1, 2)
+        r += 1
+        g.addWidget(QLabel("<b>Kolor liturgiczny:</b>"), r, 0)
+        g.addWidget(self.w['kolor_lit'], r, 1)
         r += 1
         chk('cien', "Cień / poświata pod tekstem", r, 0)
         g.addWidget(QLabel("Marginesy (bok / góra-dół):"), r, 2)
@@ -3989,14 +6516,29 @@ class MainWindow(QMainWindow):
         lay = QVBoxLayout(w)
         gb = QGroupBox("Nuty i pliki (PDF, MuseScore, MusicXML, MIDI, nagrania)")
         gl = QVBoxLayout(gb)
+        arow = QHBoxLayout()
+        arow.addWidget(QLabel("Preferowana aranżacja:"))
+        self.pref_arr = QComboBox()
+        self.pref_arr.setProperty("i18n_no", True)
+        self.pref_arr.setToolTip("Nuty, których program używa domyślnie dla tej pieśni (zestaw, Msza, Próba, plan dla "
+                                 "muzyków). W zestawie można wybrać inną aranżację dla danej okazji.\n"
+                                 "Aranżacja = pliki o tej samej nazwie (np. X.mscz, X.pdf, X.mp3).")
+        self.pref_arr.activated.connect(self._pref_arr_changed)
+        arow.addWidget(self.pref_arr, 1)
+        gl.addLayout(arow)
         self.att_list = QListWidget()
         self.att_list.itemDoubleClicked.connect(lambda it: self.preview_attachment())
         self.att_list.currentItemChanged.connect(self._att_buttons)
+        self.att_list.itemClicked.connect(self._side_preview)
+        self.att_list.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.att_list.customContextMenuRequested.connect(self._att_menu)
+        self.att_list.currentItemChanged.connect(lambda *_: QTimer.singleShot(0, self._side_preview))
         gl.addWidget(self.att_list)
         g = QGridLayout()
         self.b_att = {}
         for i, (key, txt, fn) in enumerate([
-                ('add', "Dodaj pliki… (lub przeciągnij tutaj)", self.add_attachments), ('view', "👁 Podgląd nut", self.preview_attachment),
+                ('add', "Dodaj pliki… (lub przeciągnij tutaj)", self.add_attachments),
+                ('bulk', "📎 Hurtem do wielu pieśni…", lambda: self.bulk_materials()), ('view', "👁 Podgląd nut", self.preview_attachment),
                 ('open', "Otwórz w programie (MuseScore…)", self.open_attachment), ('save', "Zapisz jako…", self.save_attachment),
                 ('midi', "MIDI – odtwarzanie głosów…", self.play_midi), ('del', "Usuń", self.delete_attachment),
                 ('search', "Szukaj nut w MuseScore…", self.search_scores),
@@ -4004,11 +6546,20 @@ class MainWindow(QMainWindow):
                 ('omr', "Rozpoznaj nuty z tego skanu (Audiveris)…", self.omr_attachment),
                 ('melody', "🎼 Edytor melodii (nowa / ta melodia)…", lambda: self.melody_editor(self._sel_aid())),
                 ('desc', "Wersja / aranżacja (opis)…", self.describe_attachment),
-                ('merge', "Połącz z inną pieśnią…", self.merge_song_dialog)]):
-            b = QPushButton(txt)
+                ('merge', "Połącz z inną pieśnią…", self.merge_song_dialog),
+                ('move', "Te nuty to inna pieśń – zapisz jako nową pieśń…",
+                 lambda: self.att_list.currentItem() and self._move_arrangement(
+                     os.path.splitext(self.att_list.currentItem().data(Qt.UserRole + 2) or '')[0], True))]):
+            b = QToolButton()                      # małe prostokątne przyciski – więcej miejsca na listę
+            b.setText(_ui(ATT_SHORT.get(key, txt)))
+            b.setToolTip(txt)
+            b.setToolButtonStyle(Qt.ToolButtonTextOnly)
+            b.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+            b.setStyleSheet("QToolButton { padding: 1px 4px; font-size: 9pt; }")
             b.clicked.connect(fn)
             self.b_att[key] = b
-            g.addWidget(b, i // 2, i % 2)
+            g.addWidget(b, i // 4, i % 4)
+        g.setSpacing(2)
         gl.addLayout(g)
         lay.addWidget(gb, 1)
 
@@ -4054,11 +6605,13 @@ class MainWindow(QMainWindow):
         return w
 
     # ---- widoki proste (zakładki u dołu): Start, Teksty, Slajdy, Nuty, Zaawansowane
-    V_START, V_TEXTS, V_SLIDES, V_SCORES, V_MASS, V_ADV = range(6)
+    V_START, V_TEXTS, V_SLIDES, V_SCORES, V_EVENTS, V_SET, V_COMBO, V_REHEARSAL, V_MASS, V_ADV = range(10)
+    # domyślna kolejność zakładek na dole (numery stron powyżej się nie zmieniają; użytkownik może przestawiać)
+    DEFAULT_TAB_ORDER = (V_START, V_TEXTS, V_SLIDES, V_SCORES, V_EVENTS, V_SET, V_REHEARSAL, V_COMBO, V_MASS, V_ADV)
 
     def _build_views(self):
         import modul_widoki as mw
-        self.views = QTabWidget()
+        self.views = mw.PastelTabs()                 # zakładki na dole – delikatne pastele
         self.views.setObjectName("views")
         self.views.setTabPosition(QTabWidget.South)
         self.views.setDocumentMode(True)
@@ -4069,6 +6622,15 @@ class MainWindow(QMainWindow):
              lambda: self.views.setCurrentIndex(self.V_SLIDES)),
             ("🎼", "Nuty", "Zobacz nuty pieśni i posłuchaj melodii; poszukaj nut w MuseScore.",
              lambda: self.views.setCurrentIndex(self.V_SCORES)),
+            ("🎤", "Próba: głosy z nut", "Każdy głos osobno z nut MuseScore / MusicXML: mikser, tempo, transpozycja, "
+             "metronom, chór „aa”; barwa i intonacja z mikrofonu, nagranie fragmentu.",
+             lambda: self.views.setCurrentIndex(self.V_REHEARSAL)),
+            ("🎼", "Występ: nuty i slajdy", "Nuty albo tekst z akordami na całym ekranie, obok mały podgląd slajdów – "
+             "dla muzyka, który prowadzi też rzutnik.", lambda: self.views.setCurrentIndex(self.V_COMBO)),
+            ("📅", "Kalendarz", "Kalendarz i tabela występów: Msze, koncerty, próby – otwórz, edytuj, zaplanuj nowy.",
+             lambda: self.views.setCurrentIndex(self.V_EVENTS)),
+            ("🎶", "Zestaw pieśni", "Ciąg pieśni na próbę, koncert, nabożeństwo – ułóż kolejność i pokaż go jednym przyciskiem.",
+             lambda: self.views.setCurrentIndex(self.V_SET)),
             ("⛪", "Zestaw na Mszę", "Zaplanuj pieśni na Mszę: części, liturgia dnia, eksport i pokaz.",
              self._go_set),
             ("🎧", "Eksport materiałów do nauki pieśni",
@@ -4083,12 +6645,18 @@ class MainWindow(QMainWindow):
              self.import_start),
             ("🎸", "Akordy", "Tekst z akordami dla gitarzystów, z transpozycją.", self._go_chords),
             ("📱", "Pilot w telefonie", "Przełączaj slajdy z telefonu albo tabletu.", self.open_pilot),
+            ("♿", "Tryb dostępny (dla niewidomych)", "Sterowanie klawiaturą z czytnikiem ekranu i brajlem: tekst pieśni, "
+             "głosy z nut fraza po frazie, dźwięk początkowy, tempo, transpozycja (Ctrl+Alt+D).", self.open_accessible),
             ("⚙", "Zaawansowane", "Pełny edytor: wygląd slajdów, załączniki, wersje, eksport, ustawienia.",
              lambda: self.views.setCurrentIndex(self.V_ADV)),
         ]
         if __import__('modul_i18n').LANG == 'la':          # po łacinie (dla tradycjonalistów) – bez kafla gitary :-)
             tiles = [t for t in tiles if t[1] != "Akordy"]
-        self.home = mw.HomePage(tiles, support=[(ic, t, a.get('krotko') or d,    # na kafelku krótko, w okienku pełny opis
+        basic = ["Teksty pieśni", "Slajdy i pokaz", "Nuty", "Kalendarz", "Zestaw pieśni", "Próba: głosy z nut",
+                 "Występ: nuty i slajdy", "Zaawansowane"]
+        if self.settings.value("zakladka_msza", False, type=bool):
+            basic.append("Zestaw na Mszę")
+        self.home = mw.HomePage(tiles, basic=basic, settings=self.settings, support=[(ic, t, a.get('krotko') or d,    # na kafelku krótko, w okienku pełny opis
                                                  (lambda u=u, t=t, d=d, a=a: self._open_support(t, u, d, a)))
                                                 for ic, t, d, u, a in SUPPORT])
         self._add_lang_button()
@@ -4096,33 +6664,73 @@ class MainWindow(QMainWindow):
         self.v_slides = mw.SlidesPage(self.db, self.set_entries, build_song_deck, SlideView, slide_pixmap,
                                       lambda deck, i: self._open_present(deck, i, True), self.present_setlist)
         self.v_mass = MassPage(self)
+        self.v_set = SetPage(self)
         self.v_scores = mw.ScoresPage(self.db, self.set_entries, self._attachment_pages, self._v_play,
-                                      self._v_open, self._v_search, self._v_omr, self._v_melody)
-        for w, name in ((self.home, "Start"), (self.v_texts, "Teksty"), (self.v_slides, "Slajdy"),
-                        (self.v_scores, "Nuty"), (self.v_mass, "Msza"), (self.advanced, "Zaawansowane")):
-            self.views.addTab(w, name)
+                                      self._v_open, self._v_search, self._v_omr, self._v_melody, on_edit=self.edit_score)
+        self.v_combo = ComboPage(self, mw)
+        self.v_rehearsal = RehearsalPage(self, mw)
+        self.v_events = EventsPage(self)
+        import modul_szkic                                 # szkice na nutach – wspólne dla Nut, Próby i Występu
+        self.sketch = modul_szkic.SketchStore(self.db)
+        for sp_ in (self.v_scores, self.v_rehearsal.scores, self.v_combo.scores):
+            sp_.set_sketch_store(self.sketch)
+            sp_.on_sketch_to_score = self.sketch_to_score
+        pages = {self.V_START: (self.home, "Start"), self.V_TEXTS: (self.v_texts, "Teksty"),
+                 self.V_SLIDES: (self.v_slides, "Slajdy"), self.V_SCORES: (self.v_scores, "Nuty"),
+                 self.V_EVENTS: (self.v_events, "Kalendarz"), self.V_SET: (self.v_set, "Zestaw"),
+                 self.V_REHEARSAL: (self.v_rehearsal, "Próba"), self.V_COMBO: (self.v_combo, "Występ"),
+                 self.V_MASS: (self.v_mass, "Msza"), self.V_ADV: (self.advanced, "Zaawansowane")}
+        for pid in self.DEFAULT_TAB_ORDER:                # numery stron stałe, kolejność zakładek – dowolna
+            self.views.addPage(pid, *pages[pid])
+        self.views.default_order = list(self.DEFAULT_TAB_ORDER)
+        try:
+            raw = self.settings.value("kolejnosc_zakladek", "") or ""
+            raw = raw if isinstance(raw, (list, tuple)) else str(raw).split(",")     # QSettings potrafi oddać listę
+            saved = [int(x) for x in raw if str(x).strip()]
+        except ValueError:
+            saved = []
+        if sorted(saved) == sorted(self.DEFAULT_TAB_ORDER):
+            self.views.apply_order(saved)
+        self._tile_of_page = {self.V_TEXTS: "Teksty pieśni", self.V_SLIDES: "Slajdy i pokaz", self.V_SCORES: "Nuty",
+                              self.V_EVENTS: "Kalendarz", self.V_SET: "Zestaw pieśni", self.V_REHEARSAL: "Próba: głosy z nut",
+                              self.V_COMBO: "Występ: nuty i slajdy", self.V_MASS: "Zestaw na Mszę", self.V_ADV: "Zaawansowane"}
+        self.views.orderChanged.connect(self._tabs_reordered)
+        self._tabs_reordered(self.views.order(), save=False)
+        self.views.setTabVisible(self.V_MASS, self.settings.value("zakladka_msza", False, type=bool))
         self.views.setCornerWidget(mw.Monogram(26), Qt.BottomRightCorner)
         self.cur_sid, self._prev_view = None, None
-        for page in (self.v_texts, self.v_slides, self.v_scores):
+        for page in (self.v_texts, self.v_slides, self.v_scores, self.v_combo, self.v_rehearsal):
             page.picker.chosen.connect(self._set_cur)
             page.picker.bulk.connect(self._picker_bulk)
-        self.views.currentChanged.connect(self._view_changed)
+        self.views.pageChanged.connect(self._view_changed)
         self.setCentralWidget(self.views)
         self.setWindowIcon(app_icon())
 
     def _set_cur(self, sid):
         self.cur_sid = sid
 
+    def _tabs_reordered(self, order, save=True):
+        """Zakładki przestawione (przeciąganie / strzałki) – zapamiętaj i ułóż tak samo kafle widoku podstawowego."""
+        if save:
+            self.settings.setValue("kolejnosc_zakladek", ",".join(str(p) for p in order))
+        self.home.set_basic_order([self._tile_of_page[p] for p in order if p in self._tile_of_page])
+
     def _view_changed(self, i):
         if hasattr(self, 'toolbar'):
             self.toolbar.setVisible(i == self.V_ADV)
-        self.settings.setValue("view2", i)
+        self.settings.setValue("view6", i)
+        if self._prev_view == self.V_MASS and i != self.V_MASS and not self.settings.value("zakladka_msza", False, type=bool):
+            self.views.setTabVisible(self.V_MASS, False)   # Msza otwarta z „Zestawu” – po wyjściu znów schowana
+        if self._prev_view == self.V_REHEARSAL and i != self.V_REHEARSAL:
+            self.v_rehearsal.leave()                  # poza zakładką „Próba” nic nie gra i mikrofon jest wyłączony
         if self._prev_view == self.V_ADV and self.song and self.song.get('id'):
             self.cur_sid = self.song['id']                # pieśń z edytora idzie do pozostałych zakładek
         self._prev_view = i
         if i == self.V_START:
             self.home.set_info(f"Śpiewnik, slajdy i nuty dla scholi i chóru  ·  w bazie: {self.db.count()} pieśni")
-        elif i in (self.V_TEXTS, self.V_SLIDES, self.V_SCORES):
+        elif i in (self.V_COMBO, self.V_REHEARSAL) and not self._combo_open(self.views.widget(i)):
+            pass
+        elif i in (self.V_TEXTS, self.V_SLIDES, self.V_SCORES, self.V_COMBO, self.V_REHEARSAL):
             page = self.views.widget(i)
             sid = self.cur_sid if self.cur_sid and self.db.get(self.cur_sid) else page.sid
             page.sid = sid
@@ -4134,9 +6742,57 @@ class MainWindow(QMainWindow):
                 page.show_song(sid)
         elif i == self.V_MASS:
             self.v_mass.refresh()
+        elif i == self.V_SET:
+            self.v_set.refresh()
+        elif i == self.V_EVENTS:
+            self.v_events.refresh()
         elif i == self.V_ADV and self.cur_sid and (not self.song or self.song.get('id') != self.cur_sid):
             if self.db.get(self.cur_sid):
                 self.open_song(self.cur_sid)
+
+    def _combo_open(self, page):
+        """Combo i Próba: jest zestaw / występ – lista pokazuje jego pieśni, otwarta jest bieżąca pieśń zestawu (albo
+        pierwsza); nie ma zestawu – lista wszystkich pieśni do wyboru, bez otwierania pieśni. False = nic nie otwieraj."""
+        ids = self.set_ids()
+        page.picker.mode.blockSignals(True)
+        page.picker.mode.setCurrentIndex(1 if ids else 0)
+        page.picker.mode.blockSignals(False)
+        page.picker.refresh()
+        if ids:
+            sid = self.cur_sid if self.cur_sid in ids else ids[0]
+            self.cur_sid = sid
+            page.sid = sid
+            page.picker.select(sid)
+            page.show_song(sid)
+            return False
+        if page.sid is None and not (self.cur_sid and self.db.get(self.cur_sid)):
+            page.picker.list.clearSelection()
+            page.picker.q.setFocus()
+            self.statusBar().showMessage(_ui("Wybierz pieśń z listy po lewej (albo występ w zakładce Kalendarz)."), 6000)
+            return False
+        return True
+
+    def open_mass_tab(self):
+        """Zakładka „Msza” – na stałe (Ustawienia) albo na chwilę z „Zestawu”."""
+        self.views.setTabVisible(self.V_MASS, True)
+        self.views.setCurrentIndex(self.V_MASS)
+
+    def set_mass_tab(self, on):
+        self.settings.setValue("zakladka_msza", on)
+        self.views.setTabVisible(self.V_MASS, on or self.views.currentIndex() == self.V_MASS)
+
+    def open_set_everywhere(self):
+        """Po wyborze występu / zestawu: listy pieśni w Tekstach, Slajdach, Nutach, Combo i Próbie pokazują zestaw,
+        a bieżąca pieśń to pierwsza z zestawu."""
+        ids = self.set_ids()
+        for page in (self.v_texts, self.v_slides, self.v_scores, self.v_combo, self.v_rehearsal):
+            try:
+                page.picker.mode.setCurrentIndex(1 if ids else 0)
+                page.picker.refresh()
+            except Exception:
+                pass
+        if ids:
+            self.cur_sid = ids[0]
 
     def _show_in(self, view, sid):
         self.cur_sid = sid
@@ -4158,7 +6814,7 @@ class MainWindow(QMainWindow):
         self.tabs.setCurrentIndex(0)
 
     def _go_set(self):
-        self.views.setCurrentIndex(self.V_MASS)
+        self.open_mass_tab()
 
     def _go_set_adv(self):
         self.views.setCurrentIndex(self.V_ADV)
@@ -4174,6 +6830,173 @@ class MainWindow(QMainWindow):
         page = self.v_texts
         self.views.setCurrentIndex(self.V_TEXTS)
         page.b_ch.setChecked(True)
+
+    def sketch_to_score(self, sid, aid):
+        """Szkic → nuty MuseScore: propozycje, potwierdzenie, nowy plik .mscz obok oryginału."""
+        import modul_szkic_nuty as SN
+        row = self.db.attachment(aid) if aid else None
+        if not row:
+            return
+        name, data = row['name'], bytes(row['data'])
+        sk = (self.sketch._load(sid) or {}).get(name) or {}
+        if not any(sk.values()):
+            QMessageBox.information(self, APP_NAME, _ui("Na tych nutach nie ma jeszcze szkicu."))
+            return
+        low = name.lower()
+        if not low.endswith(('.mscz', '.mscx', '.musicxml', '.mxl', '.xml')):
+            QMessageBox.information(self, APP_NAME, _ui("Do nut można przenieść szkic tylko z plików MuseScore / MusicXML. "
+                                                        "Na PDF i skanach szkic zostaje szkicem."))
+            return
+        exe = self.musescore()
+        if not exe:
+            self.musescore_failed(_ui("przeniesienie szkicu do nut"))
+            return
+        QApplication.setOverrideCursor(Qt.WaitCursor)
+        self.statusBar().showMessage(_ui("MuseScore odczytuje układ nut…"))
+        QApplication.processEvents()
+        try:
+            src_name, src_data = name, data
+            if not low.endswith(('.mscz', '.mscx')):            # MusicXML → .mscz (MuseScore)
+                import modul_nuty, tempfile as _tf
+                with _tf.TemporaryDirectory() as tmp:
+                    a_ = os.path.join(tmp, "nuty" + os.path.splitext(name)[1])
+                    b_ = os.path.join(tmp, "nuty.mscz")
+                    open(a_, 'wb').write(data)
+                    modul_nuty.run_musescore(exe, ['-o', b_, a_], folder=tmp, expect=b_)
+                    src_data = open(b_, 'rb').read() if os.path.exists(b_) else None
+                src_name = os.path.splitext(name)[0] + ".mscz"
+                if not src_data:
+                    raise RuntimeError(_ui("MuseScore nie zamienił MusicXML na .mscz"))
+            score = SN.Score(SN.read_mscx(src_name, src_data))
+            spos, svgs = SN.export_layout(exe, src_name, src_data)
+            if not spos or not svgs:
+                raise RuntimeError(_ui("MuseScore nie podał układu stron (.spos / SVG)"))
+            layout = SN.Layout(spos, svgs, len(score.staves))
+            props = SN.proposals(score, layout, sk)
+        except Exception as e:
+            QApplication.restoreOverrideCursor()
+            QMessageBox.warning(self, APP_NAME, _ui_t("Nie udało się odczytać nut: {a}", a=e))
+            return
+        finally:
+            self.statusBar().clearMessage()
+        QApplication.restoreOverrideCursor()
+        if not [p for p in props if p.get('kind')]:
+            QMessageBox.information(self, APP_NAME, _ui("W szkicu nie ma znaków, które da się wpisać do nut "
+                                                        "(rysunki odręczne zostają w szkicu)."))
+            return
+        melody = None                                       # melodia z wbudowanego edytora – znaki do jej nut
+        if low.endswith(('.musicxml', '.xml')) and b'name="liber-canticorum"' in data:
+            try:
+                import modul_edytor
+                melody = modul_edytor.Melody.from_musicxml(data)
+                for p_ in props:                                # znaki tylko do melodii (pierwsza pięciolinia)
+                    if p_.get('kind'):
+                        p_['staff'] = 0
+            except Exception:
+                melody = None
+        warn = "" if len(layout.segs) == len(score.onsets) else \
+            _ui("Uwaga: układ stron i nuty nie zgadzają się dokładnie – sprawdź miejsca szczególnie uważnie.")
+        ok, open_ms = SN.confirm_dialog(self, score, props, SN.staff_names(score), title=warn,
+                                        open_label=_ui("Otwórz nową melodię w edytorze melodii") if melody else None)
+        if not ok:
+            return
+        if melody is not None:
+            return self._sketch_to_melody(sid, name, melody, props, sk, open_ms)
+        n, problems = SN.apply(score, props)
+        if not n:
+            QMessageBox.information(self, APP_NAME, _ui("Nic nie zostało dopisane.") +
+                                    ("\n\n" + "\n".join(problems) if problems else ""))
+            return
+        new = SN.write_mscz(src_name, src_data, score.to_bytes())
+        stem = os.path.splitext(name)[0]
+        new_name = f"{stem} (ze szkicu).mscz"
+        names = {a['name'] for a in self.db.attachments(sid)}
+        k = 2
+        while new_name in names:
+            new_name = f"{stem} (ze szkicu {k}).mscz"
+            k += 1
+        new_aid = self.db.add_attachment_bytes(sid, new_name, new, opis=_ui("nuty ze szkicu"))
+        left = {pg: [it for it in items if not any(p.get('on') and p.get('kind') and p['src'] is it for p in props)]
+                for pg, items in sk.items()}
+        for pg, items in left.items():                     # w nowych nutach – tylko to, czego nie przeniesiono
+            if items:
+                self.sketch._set(sid, new_name, int(pg), items)
+        self.pilot_invalidate()
+        for sp_ in (self.v_scores, self.v_rehearsal.scores):
+            if sp_.sid == sid:
+                sp_._shown = None
+                sp_.show_song(sid)
+                i = sp_.files.findData(new_aid)
+                if i >= 0:
+                    sp_.files.setCurrentIndex(i)
+        msg = _ui_t("Zapisano „{a}”: dopisano {b} znaków do nut.", a=new_name, b=n)
+        if problems:
+            msg += "\n\n" + _ui("Pominięte:") + "\n" + "\n".join(problems)
+        QMessageBox.information(self, APP_NAME, msg)
+        if open_ms:
+            self.edit_score(sid, new_aid)
+
+    def _sketch_to_melody(self, sid, name, melody, props, sk, open_editor):
+        """Znaki ze szkicu → zdarzenia melodii wbudowanego edytora (nowy plik „… (ze szkicu).musicxml”)."""
+        import modul_szkic_nuty as SN
+        n, problems = SN.apply_melody(melody, props)
+        if not n:
+            QMessageBox.information(self, APP_NAME, _ui("Nic nie zostało dopisane.") +
+                                    ("\n\n" + "\n".join(problems) if problems else ""))
+            return
+        stem = os.path.splitext(name)[0]
+        new_name = f"{stem} (ze szkicu).musicxml"
+        names = {a['name'] for a in self.db.attachments(sid)}
+        k = 2
+        while new_name in names:
+            new_name = f"{stem} (ze szkicu {k}).musicxml"
+            k += 1
+        new_aid = self.db.add_attachment_bytes(sid, new_name, melody.musicxml(), opis=_ui("melodia ze szkicu"))
+        left = {pg: [it for it in items if not any(p.get('on') and p.get('kind') and p['src'] is it for p in props)]
+                for pg, items in sk.items()}
+        for pg, items in left.items():
+            if items:
+                self.sketch._set(sid, new_name, int(pg), items)
+        self.pilot_invalidate()
+        for sp_ in (self.v_scores, self.v_rehearsal.scores):
+            if sp_.sid == sid:
+                sp_._shown = None
+                sp_.show_song(sid)
+                i = sp_.files.findData(new_aid)
+                if i >= 0:
+                    sp_.files.setCurrentIndex(i)
+        msg = _ui_t("Zapisano „{a}”: dopisano {b} znaków do melodii.", a=new_name, b=n)
+        if problems:
+            msg += "\n\n" + _ui("Pominięte:") + "\n" + "\n".join(problems)
+        QMessageBox.information(self, APP_NAME, msg)
+        if open_editor:
+            self.edit_score(sid, new_aid)
+
+    def edit_score(self, sid, aid):
+        """„✎ Edytuj nuty”: prosta melodia (MusicXML z jedną partią) – wbudowany edytor melodii; inne nuty – MuseScore
+        (albo program systemowy), a po zapisaniu – z powrotem do bazy."""
+        row = self.db.attachment(aid)
+        if not row:
+            return
+        low = row['name'].lower()
+        if low.endswith(('.musicxml', '.xml')):
+            txt = bytes(row['data']).decode('utf-8', 'replace')
+            if len(re.findall(r"<score-part\b", txt)) <= 1 or 'name="liber-canticorum"' in txt:
+                try:
+                    import modul_edytor as me
+                    me.Melody.from_musicxml(bytes(row['data']))
+                    if self._ensure_open(sid, aid):
+                        self.melody_editor(aid)
+                    return
+                except Exception:
+                    pass                                   # edytor nie da rady – MuseScore
+        if low.endswith(('.pdf', '.png', '.jpg', '.jpeg')):
+            if QMessageBox.question(self, APP_NAME, _ui("To skan / PDF – nut nie da się w nim edytować. Rozpoznać nuty ze skanu "
+                                                        "(Audiveris), żeby powstał plik do edycji?")) == QMessageBox.Yes:
+                self._v_omr(sid)
+            return
+        if self._ensure_open(sid, aid):
+            self.open_attachment()
 
     def _ensure_open(self, sid, aid=None):
         """Pieśń z widoku prostego → otwarta w edytorze (i zaznaczony załącznik)."""
@@ -4352,6 +7175,7 @@ class MainWindow(QMainWindow):
         act(m_song, "Zapisz w bazie", self.save_song, "Ctrl+S", True)
         act(m_song, "Duplikuj", self.duplicate_song)
         act(m_song, "Usuń z bazy", self.delete_song)
+        act(m_song, "✂ Rozdziel na kilka pieśni (np. zbiór refrenów psalmów)…", self.split_song)
         act(m_song, "Szukaj nut w MuseScore (po tytule)…", self.search_scores, "Ctrl+M")
         act(m_song, "Rozpoznaj nuty ze skanu / zdjęcia (Audiveris)…", self.omr_from_file)
         act(m_song, "🎼 Edytor melodii (nuty, słowa, akordy)…", lambda: self.melody_editor(), "Ctrl+Shift+N")
@@ -4377,6 +7201,11 @@ class MainWindow(QMainWindow):
         act(m_file, "Importuj pliki JSON z wersji 6.x…", self.import_json_v6)
         act(m_file, "Importuj z poprzedniej instalacji (baza, nuty, ustawienia)…", self.import_previous)
         m_file.addSeparator()
+        act(m_file, "📦 Eksport pieśni do paczki dla innej instancji Liber Canticorum…", lambda: self.export_lcpak())
+        act(m_file, "📦 Import paczki pieśni (z innej instancji Liber Canticorum)…", lambda: self.import_lcpak())
+        act(m_file, "📎 Materiały do wielu pieśni naraz (nuty, nagrania, filmy – folder)…", lambda: self.bulk_materials())
+        act(m_file, "👥 Paczka dla zespołu (ZIP z zestawu)…", lambda: self.export_team_package())
+        m_file.addSeparator()
         act(m_file, "↶ Cofnij ostatnie zmiany w bazie (import, łączenie, usuwanie)…", self.undo_db_dialog, "Ctrl+Shift+Z")
         act(m_file, "Znajdź i połącz duplikaty pieśni…", self.find_duplicates)
         act(m_file, "🏷 Menedżer kategorii (zmiana nazw, łączenie, usuwanie)…", self.category_manager)
@@ -4394,19 +7223,82 @@ class MainWindow(QMainWindow):
         act(m_show, "📱 Pilot w telefonie / tablecie…", self.open_pilot, "Ctrl+P", True)
         act(m_show, "⌨ Klawisze i mysz w pokazie…", lambda: ShowKeysDialog(self.settings, self).exec())
         m_show.addSeparator()
+        m_lit = m_show.addMenu("⛪ Kolor liturgiczny na slajdach")
+        from PySide6.QtGui import QActionGroup
+        lit_grp = QActionGroup(self)
+        cur = self.settings.value("slajdy_lit2", "auto")
+        LIT_OVERRIDE[0] = None if cur == "__piesn__" else cur
+        for key_, lab_ in [("__piesn__", "jak w ustawieniach pieśni")] + LIT_NAMES:
+            a = QAction(lab_, self, checkable=True)
+            a.setChecked(key_ == cur)
+            lit_grp.addAction(a)
+            m_lit.addAction(a)
+            a.triggered.connect(lambda _=False, k=key_: self.set_slides_lit(k))
+        m_lit.addSeparator()
+        lvl_grp = QActionGroup(self)
+        LIT_LEVEL[0] = self.settings.value("slajdy_lit_poziom", "akcent")
+        for key_, lab_ in LIT_LEVELS:
+            a = QAction(_ui_t("Jak mocno: {a}", a=_ui(lab_)), self, checkable=True)
+            a.setChecked(key_ == LIT_LEVEL[0])
+            lvl_grp.addAction(a)
+            m_lit.addAction(a)
+            a.triggered.connect(lambda _=False, k=key_: self.set_slides_lit_level(k))
         self.screen_menu = m_show.addMenu("Ekran pokazu")
         self.screen_menu.aboutToShow.connect(self.fill_screen_menu)
+        act(m_set, "♿ Tryb dostępny dla osób niewidomych (klawiatura, czytnik ekranu, brajl)…", self.open_accessible,
+            "Ctrl+Alt+D")
         act(m_set, "⌨ Klawisze i mysz w pokazie (strzałki, pilot, gładzik)…",
             lambda: ShowKeysDialog(self.settings, self).exec())
         m_set.addSeparator()
         act(m_set, "Ścieżka do MuseScore (AppImage, .exe…) – podgląd plików .mscz…", self.set_musescore_path)
         act(m_set, "Ścieżka do Audiveris (rozpoznawanie nut ze skanu)…", self.set_audiveris_path)
-        a_perg = QAction("Wygląd: jasny pergamin (po ponownym uruchomieniu)", self, checkable=True)
-        a_perg.setChecked(self.settings.value("pergamin", True, type=bool))
-        a_perg.toggled.connect(lambda v: (self.settings.setValue("pergamin", v), self.settings.sync(),
-                                          self.statusBar().showMessage("Zmiana wyglądu po ponownym uruchomieniu.", 6000)))
-        m_set.addAction(a_perg)
+        m_uil = m_set.addMenu("⛪ Kolory liturgiczne w programie")
+        from PySide6.QtGui import QActionGroup as _QAG
+        g_uil = _QAG(self)
+        for key_, lab_ in (('akcent', "kreski i delikatne obramowania (domyślnie)"), ('pelny', "pełne kolory okresu (cała skórka)"),
+                           ('off', "wyłączone")):
+            a = QAction(lab_, self, checkable=True)
+            a.setChecked(key_ == self.settings.value("ui_lit", "akcent"))
+            g_uil.addAction(a)
+            m_uil.addAction(a)
+            a.triggered.connect(lambda _=False, k=key_: self.set_ui_lit(k))
+        import modul_widoki as _mwk
+        _mwk.PASTEL_TABS[0] = self.settings.value("pastelowe_zakladki", False, type=bool)
+        a_ai = QAction("Nuty poprawione w MuseScore wczytuj do bazy bez pytania", self, checkable=True)
+        a_ai.setChecked(self.settings.value("edycja_auto_import", False, type=bool))
+        a_ai.toggled.connect(lambda on: self.settings.setValue("edycja_auto_import", on))
+        m_set.addAction(a_ai)
+        a_ms = QAction("Zakładka „Msza” na dole (bez niej – przycisk „⛪ Msza” w Zestawie)", self, checkable=True)
+        a_ms.setChecked(self.settings.value("zakladka_msza", False, type=bool))
+        a_ms.toggled.connect(self.set_mass_tab)
+        m_set.addAction(a_ms)
+        a_pt = QAction("Pastelowe kolory zakładek na dole", self, checkable=True)
+        a_pt.setChecked(_mwk.PASTEL_TABS[0])
+        a_pt.toggled.connect(lambda on: (self.settings.setValue("pastelowe_zakladki", on),
+                                         _mwk.PASTEL_TABS.__setitem__(0, on), self.views.tabBar().update()))
+        m_skin = m_set.addMenu("🎨 Skórka i kolory")
+        m_set.addAction(a_pt)
+        cur_skin = self.settings.value("skorka", "") or ('pergamin' if self.settings.value("pergamin", True, type=bool)
+                                                         else 'system')
+        from PySide6.QtGui import QActionGroup
+        grp = QActionGroup(self)
+        grp.setExclusive(True)
+        import modul_widoki as _mw
+        for key, label in _mw.theme_names():
+            a = QAction(label, self, checkable=True)
+            a.setChecked(key == cur_skin)
+            a.setData(key)
+            grp.addAction(a)
+            m_skin.addAction(a)
+            a.triggered.connect(lambda _=False, k=key: self.set_skin(k))
         act(m_set, "Test MuseScore (próbna konwersja z raportem)…", self.test_musescore)
+        m_set.addSeparator()
+        a_exp = QAction("🧪 Funkcje eksperymentalne: śledzenie gry i słów w Combo", self, checkable=True)
+        a_exp.setToolTip("Program słucha mikrofonu i sam przesuwa slajdy – wciąż w dopracowaniu")
+        a_exp.setChecked(self.settings.value("eksperymenty", False, type=bool))
+        a_exp.toggled.connect(lambda on: (self.settings.setValue("eksperymenty", on),
+                                          hasattr(self, 'v_combo') and self.v_combo.set_experimental(on)))
+        m_set.addAction(a_exp)
         m_lang = m_set.addMenu("🌐 Język / Language")
         try:
             import modul_i18n
@@ -4455,6 +7347,7 @@ class MainWindow(QMainWindow):
             "Pilot w telefonie: Pokaz → Pilot w telefonie (Ctrl+P), zeskanuj kod QR.")))
         act(m_help, "🌐 Strona programu na GitHubie (pobieranie, nowe wersje)", lambda: QDesktopServices.openUrl(QUrl(GITHUB_URL)))
         act(m_help, "🐞 Zgłoś błąd albo pomysł…", lambda: QDesktopServices.openUrl(QUrl(GITHUB_URL + "/issues")))
+        act(m_help, "🩺 Diagnostyka zawieszeń (zapis do pliku) – wł./wył.…", self.toggle_diagnostics)
         act(m_help, "O programie i licencja", self.about)
         act(m_help, "© Prawa autorskie do pieśni, dobre źródła, dokumenty Kościoła…", self.copyright_info)
         act(m_help, "🌍 Udostępnij swoje melodie i aranżacje na MuseScore.com…",
@@ -4488,7 +7381,7 @@ class MainWindow(QMainWindow):
 
     def about(self):
         QMessageBox.about(self, APP_NAME, (
-            f"<h2 style='margin:0'>{APP_NAME}</h2><i>{APP_MOTTO}</i> &nbsp; – &nbsp; wersja {VERSION}<br><br>"
+            f"<h2 style='margin:0'>{APP_NAME}</h2><i>{APP_MOTTO}</i> &nbsp; – &nbsp; wersja {VERSION} – {_ui('wersja ' + VERSION_LINE)}<br><br>"
             "<i>Liber canticorum</i> – po łacinie „księga pieśni”; <i>liber</i> to księga, "
             "a zarazem echo <i>libre</i> – wolny, jak wolne oprogramowanie.<br><br>"
             "Program do przygotowywania i wyświetlania slajdów z tekstami pieśni, nut i nagrań.<br><br>"
@@ -4590,6 +7483,7 @@ class MainWindow(QMainWindow):
         m.addAction(f"Tagi dla zaznaczonych ({n})…", self.bulk_tags)
         m.addAction(f"Źródło dla zaznaczonych ({n})…", self.bulk_source)
         m.addAction("↓ Do zestawu", self.add_to_set)
+        m.addAction(f"📦 Eksport zaznaczonych ({n}) do paczki…", lambda: self.export_lcpak(self.selected_result_ids()))
         m.addSeparator()
         m.addAction("Znajdź i połącz duplikaty…", self.find_duplicates)
         m.exec(self.results.viewport().mapToGlobal(pos))
@@ -4608,7 +7502,7 @@ class MainWindow(QMainWindow):
                 req = getattr(self, '_font_req', None)
                 c[k] = req if req and fam == self._font_resolved else fam
             elif isinstance(w, QComboBox):
-                c[k] = w.currentText()
+                c[k] = (w.currentData() or '') if k == 'kolor_lit' else w.currentText()
             elif isinstance(w, (QSpinBox, QDoubleSpinBox)):
                 c[k] = w.value()
             elif isinstance(w, ColorButton):
@@ -4636,6 +7530,8 @@ class MainWindow(QMainWindow):
             elif isinstance(w, QFontComboBox):
                 w.setCurrentFont(QFont(v))
                 self._font_req, self._font_resolved = v, w.currentFont().family()
+            elif isinstance(w, QComboBox) and k == 'kolor_lit':
+                w.setCurrentIndex(max(0, w.findData(v or '')))
             elif isinstance(w, QComboBox):
                 w.setCurrentText(str(v))
             elif isinstance(w, QSpinBox):
@@ -4658,7 +7554,12 @@ class MainWindow(QMainWindow):
                   'spiewnik': self.e_src.currentText().strip(),
                   'refren': self.e_ref.toPlainText().strip(), 'zwrotki_raw': self.e_verses.toPlainText().strip(),
                   'akordy': self.e_chords.toPlainText().rstrip(),
-                  'config': self.cfg_from_widgets()})
+                  'config': dict({k: v for k, v in ((self.song or {}).get('config') or {}).items()
+                                  if k in SONG_EXTRA_CFG}, **self.cfg_from_widgets())})
+        if s.get('id') and getattr(self, 'sketch', None) is not None:   # szkice na nutach – aktualne, nie z edytora
+            sk = self.sketch._load(s['id'])
+            if sk:
+                s['config']['szkice'] = sk
         return s
 
     def on_edit(self, *_):
@@ -4670,7 +7571,8 @@ class MainWindow(QMainWindow):
     def set_dirty(self, d):
         self.dirty = d
         t = (self.song or {}).get('title') or "(nowa)"
-        self.setWindowTitle(f"{'● ' if d else ''}{t} – {APP_NAME} {VERSION}")
+        self.setWindowTitle(f"{'● ' if d else ''}{t} – {APP_NAME} {VERSION}"
+                            + ("" if VERSION_LINE == "stabilna" else f" ({_ui('wersja rozwojowa')})"))
 
     def maybe_save(self):
         if not self.dirty:
@@ -4863,7 +7765,130 @@ class MainWindow(QMainWindow):
             self.category_manager()
         elif action == 'sources':
             self.source_manager()
+        elif action == 'lcpak':
+            self.export_lcpak(ids)
+            return
         self._refresh_pickers()
+
+    # ================= paczka pieśni (.lcpak) – przeniesienie pieśni z materiałami do innej instancji =================
+    def export_lcpak(self, ids=None):
+        import modul_paczka as pk
+        if self.dirty and not self.maybe_save():
+            return
+        if not ids:                                     # zaznaczone na liście bieżącego widoku albo bieżąca pieśń
+            page = self.views.currentWidget()
+            ids = page.picker.selected_ids() if hasattr(page, 'picker') else []
+            if not ids and self.views.currentWidget() is self.advanced:
+                ids = self.selected_result_ids()
+            if not ids:
+                cur = self.cur_sid or (self.song or {}).get('id')
+                ids = [cur] if cur else []
+        res = pk.export_dialog(self.db, ids, self)
+        if not res:
+            return
+        ids, opt = res
+        name = self.db.get(ids[0])['title'] if len(ids) == 1 else f"Pieśni ({len(ids)})"
+        last = self.settings.value("lcpak_dir", os.path.expanduser("~"))
+        path, _ = QFileDialog.getSaveFileName(self, "Zapisz paczkę pieśni",
+                                              os.path.join(last, sanitize_name(name) + pk.EXT), pk.FILTER)
+        if not path:
+            return
+        if not path.lower().endswith(pk.EXT):
+            path += pk.EXT
+        self.settings.setValue("lcpak_dir", os.path.dirname(path))
+        from PySide6.QtWidgets import QProgressDialog
+        pd = QProgressDialog("Zapisuję paczkę…", None, 0, len(ids), self)
+        pd.setMinimumDuration(300)
+        try:
+            st = pk.export_package(self.db, ids, path, VERSION, progress=lambda k, n: (pd.setValue(k),
+                                                                                      QApplication.processEvents()),
+                                   **opt)
+        except Exception as e:
+            pd.close()
+            QMessageBox.critical(self, APP_NAME, f"Nie udało się zapisać paczki:\n{e}")
+            return
+        pd.close()
+        QMessageBox.information(self, APP_NAME, f"Zapisano paczkę:\n{path}\n\nPieśni: {st['piesni']}, plików: "
+                                f"{st['pliki']} ({pk._human(st['bajty'])}).\n\nNa drugim komputerze: Plik → "
+                                "„📦 Import paczki pieśni…” albo przeciągnij plik na okno programu.")
+
+    def import_lcpak(self, path=None):
+        import modul_paczka as pk
+        import modul_przeglad as mpz
+        if self.dirty and not self.maybe_save():
+            return
+        if not path:
+            last = self.settings.value("lcpak_dir", os.path.expanduser("~"))
+            path, _ = QFileDialog.getOpenFileName(self, "Paczka pieśni", last, pk.FILTER + ";;Wszystkie pliki (*)")
+            if not path:
+                return
+        try:
+            pkg = pk.Package(path)
+        except pk.PackageError as e:
+            QMessageBox.warning(self, APP_NAME, str(e))
+            return
+        try:
+            n, n_att, size = pkg.summary()
+            if not n:
+                QMessageBox.information(self, APP_NAME, "Paczka jest pusta.")
+                return
+            # okno przeglądu: dla pieśni, które już są w bazie, domyślnie „Dołącz” (tekst jako wersja, dodane brakujące pliki)
+            view = [dict({k: v for k, v in s.items() if k not in ('_att', '_wersje', '_tlo', 'youtube')},
+                         _materialy=[f"{x['nazwa']} ({pk._human(x['ref']['rozmiar'])})" for x in s['_att']] +
+                         [f"wersja tekstu: {v['nazwa']}" for v in s['_wersje']]) for s in pkg.songs]
+            coll = {'piesni': view, 'naglowek': f"Paczka pieśni: {n} pieśni, {n_att} plików ({pk._human(size)})"
+                                                f"{' – ' + pkg.program if pkg.program else ''}. "
+                                                "Przy „Dołącz” do pieśni z bazy trafiają też brakujące nuty, nagrania "
+                                                "i wersje tekstu; nic nie zostanie nadpisane"}
+            try:
+                extra = json.loads(self.settings.value("extra_categories", "[]") or "[]")
+            except ValueError:
+                extra = []
+            cats = sorted({c for c, _ in self.db.categories() if c} | set(DEFAULT_CATEGORIES) | set(extra))
+            srcs = sorted({s for s, _ in self.db.sources() if s}, key=fold)
+            dlg = mpz.ReviewDialog(coll, lambda sg: self.db.find_similar(sg['title'], sg.get('refren', ''),
+                                                                         sg.get('zwrotki_raw', '')),
+                                   cats, os.path.basename(path), self, get_fn=self.db.get, sources=srcs)
+            if not dlg.exec():
+                return
+            chosen = dlg.chosen()
+            if not chosen:
+                return
+            self.db.snapshot(f"Import paczki pieśni: {os.path.basename(path)}")
+            from PySide6.QtWidgets import QProgressDialog
+            pd = QProgressDialog("Importuję paczkę…", "Przerwij", 0, len(chosen), self)
+            pd.setMinimumDuration(300)
+
+            def prog(k, total):
+                pd.setValue(k)
+                QApplication.processEvents()
+                return not pd.wasCanceled()
+
+            QApplication.setOverrideCursor(Qt.WaitCursor)
+            try:
+                rep = pk.apply_package(self.db, pkg, chosen, self.default_cfg(),
+                                       os.path.join(os.path.dirname(os.path.abspath(self.db.path)), "tla_z_paczek"),
+                                       progress=prog)
+            finally:
+                QApplication.restoreOverrideCursor()
+                pd.close()
+        finally:
+            pkg.close()
+        self.pilot_invalidate()
+        self.refresh_filters()
+        self.refresh_list()
+        self._refresh_pickers()
+        msg = (f"Nowe pieśni: {len(rep['nowe'])}.\nDołączone do istniejących: {len(rep['dolaczone'])}.\n"
+               f"Dodane pliki (nuty, nagrania…): {rep['pliki']}.\nDodane wersje tekstu: {rep['wersje']}.")
+        if rep['dolaczone']:
+            msg += "\n\nDołączone:\n  " + "\n  ".join(rep['dolaczone'][:12]) + ("\n  …" if len(rep['dolaczone']) > 12 else "")
+        if rep['bledy']:
+            msg += "\n\nBłędy:\n  " + "\n  ".join(rep['bledy'][:12])
+        if rep['pominiete']:
+            msg += ("\n\nPominięte pliki (rodzaj, którego program nie przyjmuje z paczek – np. programy, skrypty):\n  "
+                    + "\n  ".join(rep['pominiete'][:12]))
+        msg += "\n\nPrzed importem zapisano kopię bazy (Plik → Cofnij ostatnie zmiany w bazie)."
+        QMessageBox.information(self, "Import paczki pieśni", msg)
 
     def _open_support(self, title, url, desc="", acc=None):
         """Kafel „Wesprzyj”: okno z opisem, numerem konta (do skopiowania) i stroną WWW."""
@@ -5260,6 +8285,63 @@ class MainWindow(QMainWindow):
         self.restore_set()
         self.new_song(ask=False)
 
+    def split_song(self):
+        """Pieśń z bazy, która jest naprawdę kilkoma (np. zbiór refrenów psalmów zapisany ciurkiem) → osobne pieśni.
+        Pierwsza część zostaje w tej pieśni (z załącznikami), kolejne stają się nowymi pieśniami."""
+        import modul_prezentacje as mp
+        import modul_przeglad as mpz
+        if not self.song or not self.song.get('id'):
+            return
+        if self.dirty and not self.maybe_save():
+            return
+        src = self.db.get(self.song['id'])
+        dlg = mpz.SplitDialog(src, self)
+        coll = bool(mp.RE_COLL_NAME.match(mp._fold(src['title'])))
+        if coll:                                    # „Psalm”, „Aklamacje” – zbiór: domyślnie każdy fragment osobno
+            dlg._set_all(True)
+            dlg.tree.blockSignals(True)
+            for i, (_, lines) in enumerate(dlg.units):   # tytuły z tekstu refrenu / aklamacji
+                guess = mp.collection_songs([lines], hint=src['title'])
+                if guess:
+                    dlg.tree.topLevelItem(i).setText(1, guess[0]['title'])
+            dlg.tree.blockSignals(False)
+        if not dlg.exec():
+            return
+        parts = dlg.parts()
+        if len(parts) < 2:
+            return
+        self.db.snapshot(f"Rozdzielenie pieśni „{src['title']}” na {len(parts)}")
+        made = []
+        for k, (title, units) in enumerate(parts):
+            if coll and len(units) == 1:
+                ns = mp.collection_songs([units[0][1]], src.get('kategoria', ''), hint=src['title'])
+                ns = ns[0] if ns else {'title': title, 'refren': "\n".join(units[0][1]), 'zwrotki_raw': ""}
+                if title and title not in (src['title'], mpz._first_line(units[0][1])):   # tytuł poprawiony w oknie
+                    ns['title'] = title
+            else:
+                ns = {'title': title, 'refren': next(("\n".join(u[1]) for u in units if u[0] == 'ref'), ""),
+                      'zwrotki_raw': "\n\n".join("\n".join(u[1]) for u in units if u[0] != 'ref')}
+            song = dict(src) if k == 0 else {f: src.get(f, '') for f in ('kategoria', 'zrodlo', 'spiewnik', 'tagi')}
+            song.update({f: ns.get(f, '') for f in ('title', 'refren', 'zwrotki_raw')})
+            song['kategoria'] = ns.get('kategoria') or src.get('kategoria', '')
+            if ns.get('tagi'):
+                song['tagi'] = ", ".join(dict.fromkeys(t.strip() for t in (src.get('tagi', '') + "," + ns['tagi']).split(",")
+                                                       if t.strip()))
+            song['uwagi'] = " | ".join(x for x in (src.get('uwagi', '') if k == 0 else "", ns.get('uwagi', ''),
+                                                   f"rozdzielone z „{src['title']}”") if x)
+            song['config'] = dict(src.get('config') or self.default_cfg())
+            if k == 0:
+                song['id'] = src['id']
+            self.db.save(song)
+            made.append(song['title'])
+        self.pilot_invalidate()
+        self.refresh_filters()
+        self.refresh_list()
+        self._refresh_pickers()
+        self.open_song(src['id'])
+        QMessageBox.information(self, APP_NAME, f"Powstało {len(made)} pieśni (pierwsza zachowała załączniki).\n"
+                                "Można to cofnąć: Plik → Cofnij ostatnie zmiany w bazie.")
+
     # ================= tła =================
     def fill_bg_combo(self):
         self.bg_combo.blockSignals(True)
@@ -5288,6 +8370,16 @@ class MainWindow(QMainWindow):
             path, _ = QFileDialog.getOpenFileName(self, "Obraz tła", os.path.expanduser("~"), "Obrazy (*.jpg *.jpeg *.png)")
             self.select_bg(path if path else (self.song or {}).get('config', {}).get('tlo', ''))
         self.apply_bg_preset(self.bg_combo.currentData() or '')
+        self.on_edit()
+
+    def _lit_changed(self, *_):
+        """Kolor liturgiczny bez obrazu tła = ciemne tło – ciemny tekst zmień na jasny, żeby było go widać."""
+        if not self.loading and self.w['kolor_lit'].currentData() and not self.bg_combo.currentData() \
+                and not is_light_color(self.w['kolor_tla'].color) and not is_light_color(self.w['kolor_tekstu'].color):
+            self.loading = True
+            self.w['kolor_tekstu'].set_color('#ffffff')
+            self.w['kolor_refrenu'].set_color('#ffe9a8')
+            self.loading = False
         self.on_edit()
 
     def apply_bg_preset(self, name):
@@ -5328,6 +8420,8 @@ class MainWindow(QMainWindow):
             self.present.set_deck(deck)
 
     def on_thumb(self, row):
+        if hasattr(self, 'side_tabs'):
+            self.side_tabs.setCurrentIndex(0)
         if 0 <= row < len(self.deck):
             self.view.set_slide(self.deck[row])
             if self.present and not self.present_set:
@@ -5359,6 +8453,7 @@ class MainWindow(QMainWindow):
         return others[0] if others else mine
 
     def _open_present(self, deck, start, is_set):
+        _diag(f"pokaz: start, {len(deck or [])} slajdów, od {start}, {'zestaw' if is_set else 'pieśń'}")
         if not deck:
             QMessageBox.information(self, APP_NAME, "Brak slajdów do pokazania.")
             return
@@ -5372,6 +8467,7 @@ class MainWindow(QMainWindow):
                                      "także w tym oknie. Esc kończy. Ustawienia → Klawisze i mysz w pokazie.", 12000)
         self.present.changed.connect(self.on_present_changed)
         self.present.closed.connect(self.on_present_closed)
+        self._combo_follow()                        # widok Combo: podgląd za rzutnikiem (gdy widoczny)
         self.present.showFullScreen()
         self.present.activateWindow()
         self.present.setFocus()
@@ -5391,7 +8487,23 @@ class MainWindow(QMainWindow):
         if self.present:
             self.present.set_clean(True)
 
+    def _combo_follow(self):
+        """Combo idzie za rzutnikiem – ale tylko gdy jest na ekranie i dopiero po pokazaniu slajdu
+        (ładowanie nut pieśni trwa: nie może zatrzymywać pokazu)."""
+        if not hasattr(self, 'v_combo'):
+            return
+        if self.v_combo.isVisible():
+            self.combo_timer.start()
+        else:
+            self.v_combo._stale = True
+
+    def _combo_sync(self):
+        if self.present and hasattr(self, 'v_combo'):
+            self.v_combo._stale = False
+            self.v_combo._sync_present()
+
     def on_present_changed(self, i):
+        self._combo_follow()
         if not self.present_set:
             self.thumbs.blockSignals(True)
             self.thumbs.setCurrentRow(i)
@@ -5403,9 +8515,12 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage(f"Pokaz zestawu: slajd {i + 1}/{len(self.present.deck)} – {s.title}")
 
     def on_present_closed(self):
+        _diag("pokaz: koniec")
         self.present = None
         self.present_set = False
         QApplication.instance().removeEventFilter(self)
+        if hasattr(self, 'v_combo'):
+            self.v_combo.on_present_closed()
 
     _TYPING = ('QLineEdit', 'QTextEdit', 'QPlainTextEdit', 'QAbstractSpinBox', 'QKeySequenceEdit')
 
@@ -5479,28 +8594,143 @@ class MainWindow(QMainWindow):
         self.setlist.set_kind(kind)
         for w_ in self.mass_only:
             w_.setVisible(kind == 'msza')
-        self.m_name.setVisible(kind != 'msza')
+        self.m_name.setPlaceholderText(_ui("okazja, np. odpust, ślub, rocznica (nieobowiązkowo)") if kind == 'msza'
+                                       else _ui("nazwa, np. Koncert kolęd, Próba chóru"))
         self.save_set()
 
     def mass_meta(self):
         """Dane Mszy z formularza nad zestawem."""
-        return {'rodzaj': self.set_kind(), 'nazwa': self.m_name.text().strip(),'data': self.m_date.date().toString("yyyy-MM-dd"), 'godzina': self.m_time.time().toString("HH:mm"),
+        return {'opis': getattr(self, '_event_note', '') or '', 'prowadzi': getattr(self, '_event_lead', '') or '',
+                'rodzaj': self.set_kind(), 'nazwa': self.m_name.text().strip(),'data': self.m_date.date().toString("yyyy-MM-dd"), 'godzina': self.m_time.time().toString("HH:mm"),
                 'miejsce': self.m_place.text().strip(), 'okres': self.m_okres.currentText().strip(),
                 'dzien': getattr(self, '_mass_day', '') or '', 'motyw': self.mass_combo.currentData() or ''}
 
-    def mass_title(self, with_day=True):
-        m = self.mass_meta()
+    def edit_current_event(self):
+        """Dane bieżącego występu (otwartego zestawu) – to samo okno co ✎ w Kalendarzu."""
+        if not getattr(self, 'current_set_id', None) or not self.db.get_set(self.current_set_id):
+            self.store_set()                               # nowy, jeszcze nie zapisany – zapisz, żeby było co edytować
+        self.v_events.edit_event(self.current_set_id)
+
+    # ---- miejsca występów (lista do wyboru, do edycji)
+    def known_places(self):
+        try:
+            lst = json.loads(self.settings.value("miejsca", "") or "[]")
+        except Exception:
+            lst = []
+        if not lst and not self.settings.value("miejsca_init", False, type=bool):
+            for z in self.db.sets():                       # pierwszy raz – miejsca z zapisanych występów
+                p_ = ((self.db.get_set(z['id']) or {}).get('dane') or {}).get('meta', {}).get('miejsce', '').strip()
+                if p_ and p_.rstrip(',;') not in lst:
+                    lst.append(p_.rstrip(',;'))
+            self.settings.setValue("miejsca_init", True)
+            self._save_places(lst)
+        return lst
+
+    def _save_places(self, lst):
+        self.settings.setValue("miejsca", json.dumps(sorted(dict.fromkeys(x for x in lst if x.strip()),
+                                                            key=str.lower), ensure_ascii=False))
+        if hasattr(self, 'm_place'):
+            self.m_place.setCompleter(QCompleter(self.known_places_raw(), self.m_place))
+
+    def known_places_raw(self):
+        try:
+            return json.loads(self.settings.value("miejsca", "") or "[]")
+        except Exception:
+            return []
+
+    def remember_place(self, place):
+        place = (place or "").strip().rstrip(',;')
+        if place and place not in self.known_places():
+            self._save_places(self.known_places() + [place])
+
+    def edit_places(self, parent=None):
+        """Lista miejsc: dodaj, zmień nazwę (także w zapisanych występach), usuń z listy."""
+        from PySide6.QtWidgets import QListWidget, QInputDialog
+        d = QDialog(parent or self)
+        d.setWindowTitle(_ui("Miejsca występów"))
+        self.places_renamed = {}
+        lay = QVBoxLayout(d)
+        lst = QListWidget()
+        lst.addItems(self.known_places())
+        lay.addWidget(lst, 1)
+        row = QHBoxLayout()
+
+        def add():
+            t, ok = QInputDialog.getText(d, APP_NAME, _ui("Nowe miejsce:"))
+            if ok and t.strip():
+                lst.addItem(t.strip())
+
+        def rename():
+            it = lst.currentItem()
+            if not it:
+                return
+            old = it.text()
+            t, ok = QInputDialog.getText(d, APP_NAME, _ui("Nazwa miejsca:"), text=old)
+            if not ok or not t.strip() or t.strip() == old:
+                return
+            it.setText(t.strip())
+            self.places_renamed[old] = t.strip()
+            if QMessageBox.question(d, APP_NAME, _ui_t("Zmienić „{a}” na „{b}” także w zapisanych występach?",
+                                                       a=old, b=t.strip())) == QMessageBox.Yes:
+                n = 0
+                for z in self.db.sets():
+                    full = self.db.get_set(z['id']) or {}
+                    dane = full.get('dane') or {}
+                    meta = dane.get('meta') or {}
+                    if (meta.get('miejsce') or '').strip().rstrip(',;') == old:
+                        meta['miejsce'] = t.strip()
+                        title = self.mass_title(meta=dict({'rodzaj': 'msza', 'data': full.get('data') or
+                                                           datetime.date.today().isoformat()}, **meta))
+                        title = title.replace("Msza święta – ", "")
+                        if meta.get('rodzaj') != 'msza' and (full.get('nazwa') or '').startswith("♪"):
+                            title = "♪ " + title
+                        self.db.save_set(z['id'], title, full.get('data'), dane)
+                        n += 1
+                if getattr(self, 'current_set_id', None) and self.m_place.text().strip().rstrip(',;') == old:
+                    self.m_place.setText(t.strip())
+                self.refresh_set_combo()
+                self.statusBar().showMessage(_ui_t("Zmieniono miejsce w {a} występach.", a=n), 6000)
+
+        def remove():
+            it = lst.currentItem()
+            if it:
+                lst.takeItem(lst.row(it))
+        for txt, fn in (("＋ Dodaj", add), ("✎ Zmień nazwę", rename), ("✕ Usuń z listy", remove)):
+            b = QPushButton(_ui(txt))
+            b.clicked.connect(fn)
+            row.addWidget(b)
+        lay.addLayout(row)
+        bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        bb.accepted.connect(d.accept)
+        bb.rejected.connect(d.reject)
+        lay.addWidget(bb)
+        d.resize(460, 420)
+        if d.exec():
+            self._save_places([lst.item(i).text() for i in range(lst.count())])
+            if hasattr(self, 'v_events'):
+                self.v_events.refresh()
+            return True
+        return False
+
+    def mass_title(self, with_day=True, meta=None):
+        m = meta or self.mass_meta()
         d = datetime.date.fromisoformat(m['data'])
         dni = ["poniedziałek", "wtorek", "środa", "czwartek", "piątek", "sobota", "niedziela"]
         head = "Msza święta" if m['rodzaj'] == 'msza' else (m['nazwa'] or "Zestaw utworów")
-        t = f"{head} – {dni[d.weekday()]} {d.day}.{d.month:02d}.{d.year}, godz. {m['godzina']}"
-        if m['miejsce']:
-            t += f", {m['miejsce']}"
+        t = f"{head} – {dni[d.weekday()]} {d.day}.{d.month:02d}.{d.year}, godz. {m.get('godzina') or '–'}"
+        if m.get('miejsce'):
+            t += f", {m['miejsce'].strip().rstrip(',;')}"
+        if m['rodzaj'] == 'msza' and m.get('nazwa'):
+            t += f" – {m['nazwa']}"                         # okazja Mszy
         return t
 
     def save_set(self, *_):
         if getattr(self, '_loading_set', False):
             return
+        if getattr(self, 'current_set_id', None):        # otwarty występ – zmiany zapisują się w nim same
+            if not hasattr(self, '_autostore'):
+                self._autostore = QTimer(self, singleShot=True, interval=1500, timeout=self._store_quiet)
+            self._autostore.start()
         self.settings.setValue("setlist_msza", json.dumps(self._set_parts(), ensure_ascii=False))
         self.settings.setValue("setlist_uwagi", json.dumps(self.setlist.all_notes(), ensure_ascii=False))
         self.settings.setValue("setlist", json.dumps(self.set_ids()))
@@ -5517,12 +8747,14 @@ class MainWindow(QMainWindow):
             kind = self.set_kind()
             for w_ in self.mass_only:
                 w_.setVisible(kind == 'msza')
-            self.m_name.setVisible(kind != 'msza')
+            self.m_name.setPlaceholderText(_ui("okazja, np. odpust, ślub, rocznica (nieobowiązkowo)") if kind == 'msza'
+                                           else _ui("nazwa, np. Koncert kolęd, Próba chóru"))
             if meta.get('data'):
                 self.m_date.setDate(QDate.fromString(meta['data'], "yyyy-MM-dd"))
             if meta.get('godzina'):
                 self.m_time.setTime(QTime.fromString(meta['godzina'], "HH:mm"))
             self.m_place.setText(meta.get('miejsce', ''))
+            self._event_note, self._event_lead = meta.get('opis', ''), meta.get('prowadzi', '')
             self._update_day_info(set_okres=not meta.get('okres'))
             if meta.get('okres'):
                 self.m_okres.setCurrentText(meta['okres'])
@@ -5536,6 +8768,7 @@ class MainWindow(QMainWindow):
     def _update_day_info(self, set_okres=False):
         import modul_liturgia as ml
         d = self.m_date.date().toPython()
+        LIT_DATE[0] = d                                    # „kolor okresu” na slajdach – z daty zestawu
         info = ml.okres_liturgiczny(d)
         if set_okres:
             self.m_okres.blockSignals(True)
@@ -5572,6 +8805,19 @@ class MainWindow(QMainWindow):
         self.refresh_set_combo()
         self.save_set()
         self.statusBar().showMessage(f"Zapisano zestaw: {name}", 5000)
+
+    def _store_quiet(self):
+        zid = getattr(self, 'current_set_id', None)
+        if not zid or not self.db.get_set(zid):
+            return
+        meta = self.mass_meta()
+        name = self.mass_title().replace("Msza święta – ", "")
+        if meta['rodzaj'] != 'msza':
+            name = "♪ " + name
+        self.db.save_set(zid, name, meta['data'], {'meta': meta, 'czesci': self._set_parts(), 'uwagi': self.setlist.all_notes()})
+        i = self.set_combo.findData(zid)
+        if i >= 0 and self.set_combo.itemText(i) != name:
+            self.refresh_set_combo()
 
     def new_set(self):
         if self.set_entries() and QMessageBox.question(self, APP_NAME, "Zacząć nowy, pusty zestaw?\n"
@@ -5781,7 +9027,20 @@ class MainWindow(QMainWindow):
         sid = song.get('id')
         if not sid:
             return None
-        atts = self.db.attachments(sid)
+        atts = list(self.db.attachments(sid))
+        arr = self.song_arrangement(sid, song.get('_uwagi'))[0]
+        if arr:                                            # najpierw pliki wybranej / preferowanej aranżacji
+            atts.sort(key=lambda a: os.path.splitext(a['name'])[0] != arr)
+            first = next((a for a in atts if os.path.splitext(a['name'])[0] == arr and
+                          a['name'].lower().endswith(SCORE_EXT)), None)
+            if first:                                      # nuty aranżacji mają pierwszeństwo przed cudzym MIDI
+                full = self.db.attachment(first['id'])
+                try:
+                    mid = self._derived_now(full['id'], full['name'], full['data'])[1]
+                except Exception:
+                    mid = None
+                if mid:
+                    return mid
         for a in atts:
             if a['name'].lower().endswith(('.mid', '.midi', '.kar')):
                 return self.db.attachment(a['id'])['data']
@@ -5796,15 +9055,27 @@ class MainWindow(QMainWindow):
                     return mid
         return None
 
-    def song_scores_pdf(self, song):
-        """PDF-y nut pieśni: dołączone PDF albo przeliczone z MuseScore/MusicXML → [(nazwa, bajty)]."""
+    def song_scores_pdf(self, song, sketch=False):
+        """PDF-y nut pieśni: dołączone PDF albo przeliczone z MuseScore/MusicXML → [(nazwa, bajty)].
+        sketch – z dorysowanym szkicem (✏️ Szkic) tych nut, jeśli jest."""
         out = []
         if not song.get('id'):
             return out
+        sk_all = self.sketch._load(song['id']) if sketch and getattr(self, 'sketch', None) else {}
+
+        def with_sk(att_name, pdf):
+            if not sk_all.get(att_name):
+                return pdf
+            try:
+                import modul_szkic
+                return modul_szkic.pdf_with_sketch(bytes(pdf), sk_all[att_name])
+            except Exception as e:
+                print("Szkic w PDF:", e)
+                return pdf
         for a in self.db.attachments(song['id']):
             low = a['name'].lower()
             if low.endswith('.pdf'):
-                out.append((a['name'], self.db.attachment(a['id'])['data']))
+                out.append((a['name'], with_sk(a['name'], self.db.attachment(a['id'])['data'])))
             elif low.endswith(SCORE_EXT):
                 full = self.db.attachment(a['id'])
                 try:
@@ -5812,8 +9083,113 @@ class MainWindow(QMainWindow):
                 except Exception:
                     pdf = None
                 if pdf:
-                    out.append((os.path.splitext(a['name'])[0] + ".pdf", pdf))
+                    out.append((os.path.splitext(a['name'])[0] + ".pdf", with_sk(a['name'], pdf)))
         return out
+
+    # ---------------- głosy w nagraniach do nauki
+    VOICE_NAMES_MODES = [('proba', "nadane w zakładce Próba (domyślnie)"), ('midi', "z pliku MIDI / MuseScore")]
+    VOICE_FALLBACK = [(True, "nagraj zastępstwo (tenor → bas, bas → tenor, alt i sopran → melodia)"),
+                      (False, "pomiń brakujący głos")]
+
+    def voices_overview(self, songs, sel="SATB", names='proba', fallback=True):
+        """[(tytuł, opis głosów z modul_audio.describe_song albo None, błąd)] – które pieśni mają które głosy."""
+        import modul_audio
+        out = []
+        QApplication.setOverrideCursor(Qt.WaitCursor)
+        try:
+            for sg in songs:
+                try:
+                    mid = self.song_midi(sg)
+                    if not mid:
+                        out.append((sg.get('title', ''), None, _ui("brak nut MuseScore / MIDI")))
+                        continue
+                    out.append((sg.get('title', ''), modul_audio.describe_song(bytes(mid), sel, names, self.settings,
+                                                                               fallback), ""))
+                except Exception as e:
+                    out.append((sg.get('title', ''), None, str(e)))
+                QApplication.processEvents()
+        finally:
+            QApplication.restoreOverrideCursor()
+        return out
+
+    def voices_overview_text(self, ov):
+        lines = [_ui("Głosy w nagraniach do nauki"), ""]
+        for title, d, err in ov:
+            lines.append(title)
+            if d is None:
+                lines.append("   " + _ui("bez nagrań") + f": {err}")
+            else:
+                for r, kind, txt in d['opis']:
+                    mark = {'jest': "✔", 'zastępstwo': "↪", 'brak': "–"}[kind]
+                    lines.append(f"   {mark} {r}: {txt}" if kind != 'jest' or len(d['opis']) > 1 else f"   ✔ {txt}")
+                if d['pliki']:
+                    lines.append("   " + _ui("pliki") + ": " + ", ".join(d['pliki']))
+            lines.append("")
+        return "\n".join(lines)
+
+    def show_voices_overview(self, parent, songs, sel, names, fallback):
+        from PySide6.QtWidgets import QTableWidget, QTableWidgetItem, QHeaderView
+        ov = self.voices_overview(songs, sel, names, fallback)
+        d = QDialog(parent)
+        d.setWindowTitle(_ui("Głosy w pieśniach"))
+        lay = QVBoxLayout(d)
+        info = QLabel(_ui("✔ – pieśń ma ten głos;  ↪ – nie ma, w nagraniu będzie zastępstwo;  – – brak nagrania tego głosu. "
+                          "Nazwy głosów: ") + dict(self.VOICE_NAMES_MODES)[names])
+        info.setWordWrap(True)
+        lay.addWidget(info)
+        t = QTableWidget(len(ov), 6)
+        t.setHorizontalHeaderLabels([_ui("Pieśń"), "S", "A", "T", "B", _ui("Głosy w nutach")])
+        for row, (title, dd, err) in enumerate(ov):
+            t.setItem(row, 0, QTableWidgetItem(title))
+            if dd is None:
+                it = QTableWidgetItem("⚠ " + err)
+                it.setForeground(QColor("#B05000"))
+                t.setItem(row, 5, it)
+                continue
+            by = {r: (kind, txt) for r, kind, txt in dd['opis']}
+            uni = len(dd['opis']) == 1
+            for c, r in enumerate("SATB", 1):
+                kind, txt = ('jest', _ui("melodia (unisono)")) if uni else by.get(r, ('brak', ""))
+                it = QTableWidgetItem({'jest': "✔", 'zastępstwo': "↪", 'brak': "–"}[kind] +
+                                      (" " + txt if kind != 'jest' or uni else ""))
+                it.setToolTip(txt)
+                if kind == 'zastępstwo':
+                    it.setForeground(QColor("#3C6DBA"))
+                elif kind == 'brak':
+                    it.setForeground(QColor("#A02020"))
+                t.setItem(row, c, it)
+            t.setItem(row, 5, QTableWidgetItem(", ".join(dd['glosy'])))
+        t.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeToContents)
+        t.horizontalHeader().setSectionResizeMode(0, QHeaderView.Stretch)
+        t.setEditTriggers(QTableWidget.NoEditTriggers)
+        lay.addWidget(t, 1)
+        bb = QDialogButtonBox(QDialogButtonBox.Close)
+        bb.rejected.connect(d.reject)
+        lay.addWidget(bb)
+        d.resize(1000, 520)
+        d.exec()
+
+    def _voice_opts_rows(self, form, val, songs_fn, sel_fn, key_prefix):
+        """Wspólne pola: nazwy głosów, zastępstwa, przegląd głosów. → (combo nazw, combo zastępstw)."""
+        c_names = QComboBox()
+        for k_, lab_ in self.VOICE_NAMES_MODES:
+            c_names.addItem(lab_, k_)
+        c_names.setCurrentIndex(max(0, c_names.findData(val(f"{key_prefix}names", "proba"))))
+        c_names.setToolTip("Jak nazywać pliki głosów: nazwy nadane w „Próbie” (✎ przy mikserze) albo nazwy ścieżek z pliku")
+        c_fb = QComboBox()
+        for k_, lab_ in self.VOICE_FALLBACK:
+            c_fb.addItem(lab_, k_)
+        c_fb.setCurrentIndex(0 if val(f"{key_prefix}fallback", True) else 1)
+        row = QHBoxLayout()
+        row.addWidget(c_names, 1)
+        b = QPushButton("🔍 Głosy w pieśniach…")
+        b.setToolTip("Które pieśni mają które głosy, gdzie ich nie ma i co będzie w zamian")
+        b.clicked.connect(lambda: self.show_voices_overview(form.parentWidget(), songs_fn(), sel_fn(),
+                                                            c_names.currentData(), c_fb.currentData()))
+        row.addWidget(b)
+        form.addRow("Nazwy głosów:", row)
+        form.addRow("Gdy pieśń nie ma głosu:", c_fb)
+        return c_names, c_fb
 
     def learn_export(self):
         """Uproszczone okno: materiały do nauki pieśni dla scholi i chóru (zestaw albo jedna pieśń)."""
@@ -5918,13 +9294,17 @@ class MainWindow(QMainWindow):
             rw.addWidget(cb)
         rw.addStretch(1)
         f2.addRow("Warianty:", rw)
+        l_names, l_fb = self._voice_opts_rows(
+            f2, val, lambda: ([chosen['song']] if r_one.isChecked() and chosen['song'] else
+                              [s_ for s_ in self.set_songs()] if r_set.isChecked() else []),
+            lambda: "".join(r for r, cb in vcb.items() if cb.isChecked()), "")
         c_slow = QCheckBox("także wolniej (75%) – do pierwszej nauki")
         c_slow.setChecked(val("slow", False))
         f2.addRow(c_slow)
         c_rec = QCheckBox("dołączone nagrania pieśni (np. z próby)")
         c_rec.setChecked(val("rec", True))
         f2.addRow(c_rec)
-        aw = list(vcb.values()) + list(var.values()) + [c_slow]
+        aw = list(vcb.values()) + list(var.values()) + [c_slow, l_names, l_fb]
         for w_ in aw:
             w_.setEnabled(c_audio.isChecked())
         c_audio.toggled.connect(lambda on: [w_.setEnabled(on) for w_ in aw])
@@ -5952,7 +9332,8 @@ class MainWindow(QMainWindow):
                      ("docx", c_docx.isChecked()), ("scb", c_scb.isChecked()), ("audio", c_audio.isChecked()),
                      ("voices", "".join(r for r, cb in vcb.items() if cb.isChecked())),
                      ("variants", ",".join(k for k, cb in var.items() if cb.isChecked())),
-                     ("slow", c_slow.isChecked()), ("rec", c_rec.isChecked()), ("acc", c_acc.isChecked())):
+                     ("slow", c_slow.isChecked()), ("rec", c_rec.isChecked()), ("acc", c_acc.isChecked()),
+                     ("names", l_names.currentData()), ("fallback", l_fb.currentData())):
             st.setValue(f"learn_{k}", v)
         single = None
         if r_one.isChecked():
@@ -5967,7 +9348,8 @@ class MainWindow(QMainWindow):
         preset = {'acc': c_acc.isChecked(), 'texts': set(texts), 'scores': c_sc.isChecked(),
                   'recordings': c_rec.isChecked(), 'audio': c_audio.isChecked(),
                   'voices': "".join(r for r, cb in vcb.items() if cb.isChecked()),
-                  'variants': [k for k, cb in var.items() if cb.isChecked()], 'slow': c_slow.isChecked()}
+                  'variants': [k for k, cb in var.items() if cb.isChecked()], 'slow': c_slow.isChecked(),
+                  'names': l_names.currentData(), 'fallback': l_fb.currentData()}
         self.export_package(single=single, blind=c_acc.isChecked(), preset=preset,
                             extras={'pdf_book': c_pdf.isChecked(), 'html_book': c_html.isChecked(),
                                     'book_scores': c_scb.isChecked()})
@@ -6067,6 +9449,8 @@ class MainWindow(QMainWindow):
             rw.addWidget(cb)
         rw.addStretch(1)
         al.addRow("Warianty:", rw)
+        p_names, p_fb = self._voice_opts_rows(al, val, lambda: [s_ for _, s_ in entries],
+                                              lambda: "".join(r for r, cb in vcb.items() if cb.isChecked()), "a_")
         rt = QHBoxLayout()
         t_norm = QCheckBox("tempo z nut")
         t_norm.setChecked(val("a_tn", True))
@@ -6157,6 +9541,8 @@ class MainWindow(QMainWindow):
                 cb.setChecked(k in preset.get('variants', ('full', 'bg')))
             t_norm.setChecked(True)
             t_slow.setChecked(preset.get('slow', False))
+            p_names.setCurrentIndex(max(0, p_names.findData(preset.get('names', 'proba'))))
+            p_fb.setCurrentIndex(0 if preset.get('fallback', True) else 1)
         elif not dlg.exec():
             return
         extras = extras or {}
@@ -6169,7 +9555,8 @@ class MainWindow(QMainWindow):
                      ("a_voices", "".join(r for r, cb in vcb.items() if cb.isChecked())),
                      ("a_var", ",".join(k for k, cb in var.items() if cb.isChecked())), ("a_tn", t_norm.isChecked()),
                      ("a_ts", t_slow.isChecked()), ("a_slow", slow.value()), ("a_bg", bg.value()),
-                     ("a_vin", vin.currentData()), ("a_bin", bin_.currentData())):
+                     ("a_vin", vin.currentData()), ("a_bin", bin_.currentData()),
+                     ("a_names", p_names.currentData()), ("a_fallback", p_fb.currentData())):
             if preset is None:
                 st.setValue(f"{pre}_{k}", v)
         chosen = [k for k, cb in fmts.items() if cb.isChecked()]
@@ -6205,7 +9592,7 @@ class MainWindow(QMainWindow):
         errors, written = [], []
         if not single and any(s_.get('_uwagi') for _, s_ in entries):
             try:
-                pth = os.path.join(out, "00 Plan dla muzyków.html")
+                pth = os.path.join(out, "00 Plan występu.html")
                 with open(pth, "w", encoding="utf-8") as f:
                     f.write(self.plan_html([s_ for _, s_ in entries]))
                 written.append(pth)
@@ -6265,8 +9652,18 @@ class MainWindow(QMainWindow):
             opts = {'voices_sel': "".join(r for r, cb in vcb.items() if cb.isChecked()),
                     'variants': [k for k, cb in var.items() if cb.isChecked()], 'tempos': tempos,
                     'bg': bg.value() / 100, 'voice_instr': vin.currentData(), 'bg_instr': bin_.currentData(),
-                    'format': afmt.currentData()}
+                    'format': afmt.currentData(), 'names': p_names.currentData(), 'fallback': p_fb.currentData(),
+                    'settings': self.settings}
             adir = os.path.join(out, "nagrania")
+            try:                                          # które pieśni mają które głosy i co jest w zamian
+                ov = self.voices_overview([s_ for e_, s_ in entries if (e_, s_) in with_notes], opts['voices_sel'],
+                                          opts['names'], opts['fallback'])
+                pth = os.path.join(out, "00 Głosy w nagraniach.txt")
+                with open(pth, "w", encoding="utf-8") as f:
+                    f.write(self.voices_overview_text(ov))
+                written.append(pth)
+            except Exception as e:
+                errors.append(f"opis głosów: {e}")
             for (part, song), label in zip(entries, labels):
                 if (part, song) not in with_notes:
                     continue
@@ -6340,6 +9737,400 @@ class MainWindow(QMainWindow):
         QMessageBox.information(self, APP_NAME, msg)
         QDesktopServices.openUrl(QUrl.fromLocalFile(out))
 
+    def export_team_package(self):
+        """Jeden plik ZIP dla zespołu (schola, chór, muzycy): plan z tonacjami i uwagami, śpiewnik na telefon,
+        nuty PDF (osobno i w jednym pliku), oryginalne pliki nut i nagrania pieśni, slajdy PDF i paczka .lcpak
+        do wczytania w innym Liber Canticorum."""
+        import zipfile
+        import modul_audio
+        import modul_paczka as pk
+        songs = self.set_songs()
+        if not songs:
+            QMessageBox.information(self, APP_NAME, "Zestaw jest pusty.")
+            return
+        st = self.settings
+        dlg = QDialog(self)
+        dlg.setWindowTitle("Paczka dla zespołu")
+        lay = QVBoxLayout(dlg)
+        lab = QLabel(f"<b>{H.escape(self.mass_title())}</b> – {len(songs)} pieśni.<br>Jeden plik ZIP do wysłania "
+                     "zespołowi (e-mail, komunikator, dysk). Zawsze jest w nim <b>plan występu</b> (tonacje – też "
+                     "z nut i z transpozycji w „Próbie” – wykonawcy, uwagi).")
+        lab.setWordWrap(True)
+        lay.addWidget(lab)
+        opts = {}
+        for key, txt, d in (('book', "📱 Śpiewnik na telefon (jeden plik HTML: teksty, akordy, nuty)", True),
+                            ('scores', "🎼 Nuty PDF – każda pieśń osobno i wszystkie w jednym pliku", True),
+                            ('orig', "📂 Oryginalne pliki pieśni: MuseScore, MusicXML, MIDI, nagrania, obrazy", True),
+                            ('slides', "🖥 Slajdy PDF całego zestawu", False),
+                            ('lcpak', "📦 Paczka .lcpak – dla osób z Liber Canticorum (wczytują wszystko jednym kliknięciem)", True),
+                            ('plan_big', "🔠 Plan występu dużą czcionką", False),
+                            ('sketch', "✏️ Nuty ze szkicami (uwagi, oddechy, crescendo… dorysowane w programie)", True),
+                            ('only_arr', "🎯 Tylko nuty wybranej aranżacji (z zestawu albo preferowanej): PDF, MuseScore, MIDI", True)):
+            cb = QCheckBox(txt)
+            cb.setChecked(st.value(f"team_{key}", d, type=bool))
+            lay.addWidget(cb)
+            opts[key] = cb
+        bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        bb.button(QDialogButtonBox.Ok).setText("Zapisz paczkę ZIP…")
+        bb.accepted.connect(dlg.accept)
+        bb.rejected.connect(dlg.reject)
+        lay.addWidget(bb)
+        if not dlg.exec():
+            return
+        for k, cb in opts.items():
+            st.setValue(f"team_{k}", cb.isChecked())
+        on = {k: cb.isChecked() for k, cb in opts.items()}
+        base = modul_audio._safe(self.mass_title().replace(':', '.'))[:90] or "Zestaw"
+        last = st.value("export_dir", os.path.expanduser("~"))
+        path, _ = QFileDialog.getSaveFileName(self, "Zapisz paczkę dla zespołu",
+                                              os.path.join(last, base + " – paczka dla zespołu.zip"), "ZIP (*.zip)")
+        if not path:
+            return
+        if not path.lower().endswith(".zip"):
+            path += ".zip"
+        st.setValue("export_dir", os.path.dirname(path))
+        from PySide6.QtWidgets import QProgressDialog
+        pd = QProgressDialog("Przygotowuję paczkę…", "Przerwij", 0, len(songs) * 2 + 4, self)
+        pd.setWindowTitle("Paczka dla zespołu")
+        pd.setMinimumDuration(0)
+        errors, n_files = [], 0
+        step = [0]
+
+        def tick(txt):
+            step[0] += 1
+            pd.setValue(min(pd.maximum(), step[0]))
+            pd.setLabelText(txt)
+            QApplication.processEvents()
+            return not pd.wasCanceled()
+        labels = [f"{n + 1:02d} " + (f"{s_['_czesc']} – " if s_.get('_czesc') and s_['_czesc'] != FREE_PART else "")
+                  + s_.get('title', '') for n, s_ in enumerate(songs)]
+        labels = [modul_audio._safe(x)[:100] for x in labels]
+        arrs = self.set_arrangements(songs) if on.get('only_arr') else {}
+        tmp = path + ".part"
+        try:
+            with zipfile.ZipFile(tmp, 'w', zipfile.ZIP_DEFLATED) as z:
+                def put(name, data):
+                    nonlocal n_files
+                    z.writestr(f"{base}/{name}", data)
+                    n_files += 1
+                tick("Plan występu…")
+                put("00 Plan występu.html", self.plan_html(songs, on.get('plan_big')).encode('utf-8'))
+                try:
+                    plan_pdf = self._plan_pdf(songs, on.get('plan_big'))
+                    put("00 Plan występu.pdf", plan_pdf)
+                except Exception as e:
+                    plan_pdf = None
+                    errors.append(f"plan PDF: {e}")
+                if on['book']:
+                    tick("Śpiewnik na telefon…")
+                    try:
+                        put(f"{base} – śpiewnik na telefon.html",
+                            self.build_songbook('set', True, base, songs=songs).encode('utf-8'))
+                    except Exception as e:
+                        errors.append(f"śpiewnik: {e}")
+                pdfs = []
+                for s_, label in zip(songs, labels):
+                    if not tick(s_.get('title', '')):
+                        break
+                    if on['scores']:
+                        try:
+                            sc = self._set_scores_pdf(s_, '', on.get('sketch')) if on.get('only_arr') else \
+                                self.song_scores_pdf(s_, on.get('sketch'))
+                            for j, (name, data) in enumerate(sc):
+                                put(f"nuty/{label} – nuty" + (f" {j + 1}" if j else "") + ".pdf", data)
+                                pdfs.append(data)
+                        except Exception as e:
+                            errors.append(f"nuty {s_.get('title', '')}: {e}")
+                    if on['orig'] and s_.get('id'):
+                        for a in self.db.attachments(s_['id']):
+                            if a['name'].lower().endswith('.pdf') and on['scores']:
+                                continue                      # PDF-y są już w „nuty/”
+                            if not self.in_arrangement(arrs, s_['id'], a['name']):
+                                continue                      # nuty innej aranżacji
+                            row = self.db.attachment(a['id'])
+                            put(f"materiały/{label}/{pk.safe_name(a['name'])}", bytes(row['data']))
+                if on['scores'] and pdfs:
+                    try:
+                        from pypdf import PdfWriter, PdfReader
+                        wr = PdfWriter()
+                        for data in ([plan_pdf] if plan_pdf else []) + pdfs:     # pierwsza strona – plan występu
+                            wr.append(PdfReader(io.BytesIO(data)))
+                        bio = io.BytesIO()
+                        wr.write(bio)
+                        put(f"{base} – wszystkie nuty.pdf", bio.getvalue())
+                    except Exception as e:
+                        errors.append(f"łączenie nut: {e}")
+                if on['slides'] and not pd.wasCanceled():
+                    tick("Slajdy…")
+                    try:
+                        sp = os.path.join(tempfile.gettempdir(), "lc_team_slajdy.pdf")
+                        export_pdf(build_set_deck(songs, self.sep_chk.isChecked()), sp)
+                        with open(sp, 'rb') as f:
+                            put(f"{base} – slajdy.pdf", f.read())
+                        os.remove(sp)
+                    except Exception as e:
+                        errors.append(f"slajdy: {e}")
+                if on['lcpak'] and not pd.wasCanceled():
+                    tick("Paczka .lcpak…")
+                    try:
+                        lp = os.path.join(tempfile.gettempdir(), "lc_team" + pk.EXT)
+                        pk.export_package(self.db, list(dict.fromkeys(s_['id'] for s_ in songs if s_.get('id'))), lp, VERSION,
+                                          att_filter=(lambda sid, a: self.in_arrangement(arrs, sid, a['name'])) if arrs else None,
+                                          cfg_extra={sid: {'aranzacja': v[0]} for sid, v in arrs.items()})
+                        with open(lp, 'rb') as f:
+                            put(f"{base}{pk.EXT}", f.read())
+                        os.remove(lp)
+                    except Exception as e:
+                        errors.append(f"paczka .lcpak: {e}")
+                readme = (f"{self.mass_title()}\n\n"
+                          "00 Plan występu.html – kolejność, tonacje, wykonawcy, uwagi (otwórz w przeglądarce, można drukować)\n"
+                          + ("śpiewnik na telefon.html – teksty, akordy z transpozycją i nuty bez internetu\n" if on['book'] else "")
+                          + ("nuty/ – nuty PDF; „wszystkie nuty.pdf” – całość do druku\n" if on['scores'] else "")
+                          + ("materiały/ – oryginalne pliki pieśni (MuseScore, MIDI, nagrania…)\n" if on['orig'] else "")
+                          + (f"{pk.EXT} – w Liber Canticorum: Plik → „📦 Wczytaj paczkę pieśni…” (albo przeciągnij plik na okno)\n"
+                             if on['lcpak'] else "")
+                          + f"\nPrzygotowano w Liber Canticorum {VERSION}.\n")
+                put("PRZECZYTAJ.txt", readme.encode('utf-8'))
+            if pd.wasCanceled():
+                os.remove(tmp)
+                return
+            os.replace(tmp, path)
+        except Exception as e:
+            pd.close()
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
+            QMessageBox.critical(self, APP_NAME, f"Nie udało się zapisać paczki:\n{e}")
+            return
+        pd.setValue(pd.maximum())
+        msg = f"Paczka dla zespołu gotowa ({n_files} plików, {os.path.getsize(path) / 1048576:.1f} MB):\n{path}"
+        if errors:
+            msg += "\n\nNie udało się:\n  " + "\n  ".join(errors[:10])
+        QMessageBox.information(self, APP_NAME, msg)
+        QDesktopServices.openUrl(QUrl.fromLocalFile(os.path.dirname(path)))
+
+    def day_texts_to_set(self):
+        """Psalm responsoryjny i aklamacja z dnia: tekst z internetu (liturgia dnia) albo wpisany – jako pieśni
+        (refren + zwrotki) do zestawu, w części „Psalm” / „Alleluja” obok melodii (albo na końcu zestawu)."""
+        import modul_liturgia as ml
+        d = self.m_date.date().toPython()
+        lit = self.db.get_liturgy(d.isoformat())
+        dlg = QDialog(self)
+        dlg.setWindowTitle(_ui_t("Psalm i aklamacja z dnia – {a}", a=d.strftime("%d.%m.%Y")))
+        lay = QVBoxLayout(dlg)
+        info = QLabel()
+        info.setWordWrap(True)
+        lay.addWidget(info)
+        b_get = QPushButton("🌐 Pobierz teksty z dnia z internetu")
+        lay.addWidget(b_get)
+        f = {}
+        for key, title in (('psalm', "Psalm responsoryjny"), ('aklamacja', "Aklamacja przed Ewangelią")):
+            gb = QGroupBox(title)
+            gb.setCheckable(True)
+            gb.setChecked(True)
+            fl = QFormLayout(gb)
+            sig = QLineEdit()
+            sig.setPlaceholderText("np. Ps 23, 1-6")
+            ref = QLineEdit()
+            ref.setPlaceholderText("refren, np. Pan jest moim pasterzem" if key == 'psalm' else "np. Alleluja, alleluja, alleluja")
+            body = QPlainTextEdit()
+            body.setPlaceholderText("zwrotki – oddziel pustym wierszem" if key == 'psalm' else "werset przed Ewangelią")
+            body.setMinimumHeight(150 if key == 'psalm' else 70)
+            fl.addRow("Sigla:", sig)
+            fl.addRow("Refren:", ref)
+            fl.addRow("Zwrotki:" if key == 'psalm' else "Werset:", body)
+            lay.addWidget(gb)
+            f[key] = (gb, sig, ref, body)
+
+        def fill(lit):
+            sek = (lit or {}).get('sekcje', {})
+            day = (lit or {}).get('meta', {}).get('dzien', '')
+            info.setText((_ui_t("Liturgia: {a}", a=day) + " · " if day else "") +
+                         (_ui("teksty z internetu – sprawdź i popraw") if sek else
+                          _ui("Brak pobranej liturgii – pobierz albo wpisz teksty.")))
+            for key, (gb, sig, ref, body) in f.items():
+                s_ = sek.get(key)
+                if not s_:
+                    continue
+                sig.setText(s_.get('sigla', ''))
+                r = (s_.get('refren') or '').strip()
+                lines = [l.strip() for l in (s_.get('tekst') or '').split("\n")]
+                if key == 'aklamacja':
+                    r = r or next((l for l in lines if re.match(r"(?i)^(alleluja|chwała tobie|chwała i cześć)", l)),
+                                  "Alleluja, alleluja, alleluja")
+                    body.setPlainText((s_.get('werset') or "\n".join(l for l in lines if l and l != r)).strip())
+                else:
+                    strophes, cur = [], []
+                    for l in lines:
+                        if not l or l == r or re.match(r"(?i)^(refren|r\.)\s*:?", l):
+                            if cur:
+                                strophes.append("\n".join(cur))
+                                cur = []
+                            continue
+                        cur.append(l)
+                    if cur:
+                        strophes.append("\n".join(cur))
+                    body.setPlainText("\n\n".join(strophes))
+                ref.setText(re.sub(r"(?i)^(refren|r\.)\s*:?\s*", "", r))
+        fill(lit)
+
+        def get():
+            QApplication.setOverrideCursor(Qt.WaitCursor)
+            try:
+                res = ml.fetch_any(d)
+                self.db.set_liturgy(d.isoformat(), res)
+                fill(res)
+            except Exception as e:
+                info.setText(_ui_t("Nie udało się pobrać: {a}", a=e))
+            finally:
+                QApplication.restoreOverrideCursor()
+        b_get.clicked.connect(get)
+        bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        bb.button(QDialogButtonBox.Ok).setText("Dodaj do zestawu")
+        bb.accepted.connect(dlg.accept)
+        bb.rejected.connect(dlg.reject)
+        lay.addWidget(bb)
+        dlg.resize(700, 720)
+        if not dlg.exec():
+            return
+        day = ((self.db.get_liturgy(d.isoformat()) or {}).get('meta', {}).get('dzien', '') or d.strftime("%d.%m.%Y"))
+        added = []
+        for key, part, base in (('psalm', "Psalm", "Psalm responsoryjny"), ('aklamacja', "Alleluja", "Aklamacja")):
+            gb, sig, ref, body = f[key]
+            if not gb.isChecked() or not (ref.text().strip() or body.toPlainText().strip()):
+                continue
+            title = f"{base} – {day}" + (f" ({sig.text().strip()})" if sig.text().strip() else "")
+            verses = [v.strip() for v in re.split(r"\n\s*\n", body.toPlainText().strip()) if v.strip()]
+            zw = "\n\n".join(f"{i + 1}. {v}" if key == 'psalm' and len(verses) > 1 else v for i, v in enumerate(verses))
+            sid = self.db.find_by_title(title)
+            song = self.db.get(sid) if sid else {'title': title, 'config': self.default_cfg(), 'tagi': '', 'uwagi': ''}
+            song.update({'title': title, 'refren': ref.text().strip(), 'zwrotki_raw': zw,
+                         'kategoria': song.get('kategoria') or ("Psalmy" if key == 'psalm' else "Aklamacje"),
+                         'zrodlo': f"liturgia dnia {d.isoformat()}"})
+            song['tagi'] = norm_tags(", ".join(x for x in (song.get('tagi', ''), "z dnia", d.isoformat()) if x))
+            sid = self.db.save(song)
+            target = part if self.set_kind() == 'msza' and part in self.setlist.parts else FREE_PART
+            if sid not in [s_ for p_, s_ in self.set_entries() if p_ == target]:
+                self.setlist.add_song(target, sid, title)
+            added.append(title)
+        self.setlist._update_labels()
+        self.save_set()
+        self.refresh_list()
+        self.pilot_invalidate()
+        if added:
+            self.statusBar().showMessage(_ui_t("Dodano do zestawu: {a}", a="; ".join(added)), 8000)
+
+    def move_attachments_to_song(self, aids, new_title=None, target_sid=None):
+        """Pliki (np. niepasujące nuty) do innej albo nowej pieśni – razem z przeliczonymi PDF / MIDI."""
+        if target_sid is None:
+            target_sid = self.db.save({'title': new_title or "Nowa pieśń", 'refren': '', 'zwrotki_raw': '',
+                                       'config': self.default_cfg(), 'tagi': '', 'uwagi': '',
+                                       'zrodlo': "nuty przeniesione z innej pieśni"})
+        for aid in aids:
+            self.db.con.execute("UPDATE attachments SET song_id=? WHERE id=?", (target_sid, aid))
+        self.db.con.commit()
+        self.pilot_invalidate()
+        self.refresh_media()
+        self.refresh_list()
+        return target_sid
+
+    def _move_arrangement(self, stem, new=True):
+        sid = (self.song or {}).get('id')
+        if not sid:
+            return
+        aids = [a['id'] for a in self.db.attachments(sid) if os.path.splitext(a['name'])[0] == stem]
+        if new:
+            guess = stem
+            row = next((self.db.attachment(i) for i in aids if self.db.attachment(i)['name'].lower().endswith(SCORE_EXT)), None)
+            if row:
+                import modul_nuty
+                guess = (modul_nuty.score_info(row['name'], bytes(row['data'])) or {}).get('title') or stem
+            title, ok = QInputDialog.getText(self, APP_NAME, _ui("Tytuł nowej pieśni dla tych nut:"), text=guess)
+            if not ok or not title.strip():
+                return
+            nsid = self.move_attachments_to_song(aids, title.strip())
+            if QMessageBox.question(self, APP_NAME, _ui_t("Przeniesiono {n} plików do nowej pieśni „{a}”. Otworzyć ją?",
+                                                          n=len(aids), a=title.strip())) == QMessageBox.Yes:
+                self.open_song(nsid)
+            return
+        titles = [(r['id'], r['title'] + (f"  · {r['spiewnik']}" if r['spiewnik'] else "")) for r in self.db.search("")]
+        labels = [t for _, t in titles]
+        d = QInputDialog(self)
+        d.setWindowTitle(APP_NAME)
+        d.setLabelText(_ui("Do której pieśni przenieść te nuty? (wpisz kilka liter tytułu)"))
+        d.setComboBoxItems(labels)
+        d.setComboBoxEditable(True)
+        if not d.exec():
+            return
+        txt = d.textValue()
+        tsid = next((i for i, t in titles if t == txt), None)
+        if tsid is None or tsid == sid:
+            return
+        self.move_attachments_to_song(aids, target_sid=tsid)
+        self.statusBar().showMessage(_ui_t("Przeniesiono {n} plików do: {a}", n=len(aids), a=txt), 8000)
+
+    def set_slides_lit(self, key):
+        """Kolor liturgiczny dla wszystkich slajdów (także w trwającym pokazie) albo „jak w pieśni”."""
+        self.settings.setValue("slajdy_lit2", key)
+        LIT_OVERRIDE[0] = None if key == "__piesn__" else key
+        self._refresh_slides()
+
+    def set_slides_lit_level(self, key):
+        self.settings.setValue("slajdy_lit_poziom", key)
+        LIT_LEVEL[0] = key
+        self._refresh_slides()
+
+    def _refresh_slides(self):
+        try:
+            self.rebuild_deck()
+        except Exception:
+            pass
+        if self.present:
+            self.present.update()
+            for w_ in self.present.findChildren(QWidget):
+                w_.update()
+        self.pilot_invalidate()
+
+    def set_ui_lit(self, key):
+        """Kolory liturgiczne w programie: kreski (domyślnie), pełna skórka okresu albo wyłączone."""
+        import modul_widoki as _mw
+        self.settings.setValue("ui_lit", key)
+        _mw.apply_theme(QApplication.instance(), self.settings.value("skorka", "") or 'pergamin', key)
+        self.views.tabBar().update()
+
+    def set_skin(self, key):
+        """Nowa skórka – od razu (paleta i style programu); kilka kolorów pojedynczych okien – po ponownym starcie."""
+        import modul_widoki as _mw
+        self.settings.setValue("skorka", key)
+        self.settings.setValue("pergamin", key != 'system')
+        self.settings.sync()
+        _mw.apply_theme(QApplication.instance(), key, self.settings.value("ui_lit", "akcent"))
+        name = dict(_mw.theme_names()).get(key, key)
+        self.statusBar().showMessage(_ui_t("Skórka: {a}. Niektóre kolory zmienią się w pełni po ponownym uruchomieniu.",
+                                           a=_ui(name)), 8000)
+
+    def open_accessible(self):
+        """Tryb dostępny dla osób niewidomych: klawiatura, czytnik ekranu, brajl (modul_dostepny)."""
+        import modul_dostepny
+        if getattr(self, '_acc_win', None) is not None and self._acc_win.isVisible():
+            self._acc_win.raise_()
+            self._acc_win.activateWindow()
+            return
+        self._acc_win = modul_dostepny.AccessibleWindow(self)
+        self._acc_win.show()
+        self._acc_win.activateWindow()
+        self._acc_win.lst.setFocus()
+
+    def bulk_materials(self, paths=None):
+        """Materiały (nuty, nagrania, filmy…) do wielu pieśni naraz – dopasowanie po nazwach plików."""
+        if self.dirty and not self.maybe_save():
+            return
+        import modul_hurt
+        dlg = modul_hurt.BulkDialog(self, paths)
+        dlg.exec()
+        self.refresh_media() if self.song and self.song.get('id') else None
+
     def set_songs(self):
         if self.dirty and self.song and self.song.get('id') in self.set_ids():
             self.save_song()
@@ -6363,24 +10154,438 @@ class MainWindow(QMainWindow):
         part = it.parent().data(0, Qt.UserRole + 1)
         self.v_mass.edit_notes(part, it.parent().indexOfChild(it))
 
-    def plan_html(self, songs=None):
-        """Plan zestawu dla muzyków: część, pieśń, tonacja, wykonawca, uwagi, na co zwrócić uwagę."""
-        songs = self.set_songs() if songs is None else songs
+    def song_key(self, sid, arr=None):
+        """Tonacja pieśni z nut: (napis, tonacja w nutach, transpozycja) – z ostatnią transpozycją z „Próby”.
+        arr – aranżacja (nazwa plików bez rozszerzenia); bez niej – preferowana albo pierwsze nuty.
+        („”, „”, 0), gdy pieśń nie ma pliku nut z tonacją."""
+        import modul_nuty as mn
+        k = self.settings.value(f"proba_transp/{sid}", 0, type=int) if sid else 0
+        cache = self.__dict__.setdefault('_key_cache', {})
+        arr = arr if arr is not None else (self.song_arrangement(sid)[0] if sid else "")
+        atts = list(self.db.attachments(sid)) if sid else []
+        if arr:                                            # tylko nuty tej aranżacji (PDF bez nut MuseScore – nie wiadomo)
+            atts = [a for a in atts if os.path.splitext(a['name'])[0] == arr]
+        for a in atts:
+            if not a['name'].lower().endswith(SCORE_EXT):
+                continue
+            ck = (a['id'], a['size'])
+            if ck not in cache:
+                row = self.db.attachment(a['id'])
+                d = self.db.get_derived(a['id'])
+                try:
+                    cache[ck] = mn.score_key(a['name'], bytes(row['data']), bytes(d['mid']) if d and d['mid'] else None)
+                except Exception:
+                    cache[ck] = None
+            key = cache[ck]
+            if key is None:
+                continue
+            orig = mn.key_name(*key)
+            if not k:
+                return orig, orig, 0
+            return mn.key_name(*mn.transposed_key(key, k)), orig, k
+        return "", "", 0
+
+    # ================= plan występu =================
+    def plan_rows(self, songs):
+        """Wiersze planu: część, pieśń, śpiewnik, aranżacja, tonacja (wpisana albo z nut), wykonawca, uwagi."""
         rows = []
         for n, s_ in enumerate(songs, 1):
             u = s_.get('_uwagi') or {}
-            part = s_.get('_czesc') if s_.get('_czesc') != FREE_PART else ''
-            rows.append("<tr>" + "".join(f"<td>{H.escape(str(x))}</td>" for x in (
-                n, part or '', s_.get('title', '') + (f" ({s_['spiewnik']})" if s_.get('spiewnik') else ''),
-                u.get('tonacja', ''), u.get('wykonawca', ''),
-                u.get('uwagi', ''), u.get('zwroc', ''))) + "</tr>")
-        title = H.escape(self.mass_title())
-        return f"""<!DOCTYPE html><html lang="pl"><head><meta charset="utf-8"><title>{title}</title>
-<style>body{{font-family:sans-serif;margin:2em}}table{{border-collapse:collapse;width:100%}}
-td,th{{border:1px solid #999;padding:.4em .6em;vertical-align:top;text-align:left}}th{{background:#eee}}
-td:nth-child(7){{color:#a02020;font-weight:bold}}@media print{{body{{margin:0}}}}</style></head><body>
-<h1>{title}</h1><p>Plan dla muzyków</p><table><tr><th>#</th><th>Część</th><th>Pieśń</th><th>Tonacja</th><th>Wykonawca</th>
-<th>Uwagi</th><th>Na co zwrócić uwagę</th></tr>{''.join(rows)}</table></body></html>"""
+            arr, _lab, how_arr = self.song_arrangement(s_.get('id'), u)
+            key, key_how = u.get('tonacja', ''), ''
+            if not key:                                   # nic nie wpisano – tonacja z nut (i z transpozycji w „Próbie”)
+                auto, orig, k = self.song_key(s_.get('id'), arr)
+                if auto:
+                    key = auto
+                    key_how = _ui("z nut") if not k else _ui_t("transpozycja {a} z {b}", a=f"{k:+d}", b=orig)
+            rows.append({'n': n, 'part': s_.get('_czesc') if s_.get('_czesc') not in (None, FREE_PART) else '',
+                         'title': s_.get('title', ''), 'book': s_.get('spiewnik') or '',
+                         'arr': arr.replace('_', ' ').strip() if arr else '',
+                         'arr_how': _ui("preferowana") if how_arr == 'preferowana' else '',
+                         'key': key, 'key_how': key_how, 'perf': u.get('wykonawca', ''),
+                         'rem': u.get('uwagi', ''), 'att': u.get('zwroc', '')})
+        return rows
+
+    def plan_head(self):
+        """(nagłówek, linia z datą / godziną / miejscem, dzień liturgiczny, kolor akcentu)."""
+        m = self.mass_meta()
+        try:
+            d = datetime.date.fromisoformat(m['data'])
+        except Exception:
+            d = datetime.date.today()
+        dni = ["poniedziałek", "wtorek", "środa", "czwartek", "piątek", "sobota", "niedziela"]
+        mies = ["stycznia", "lutego", "marca", "kwietnia", "maja", "czerwca", "lipca", "sierpnia", "września",
+                "października", "listopada", "grudnia"]
+        head = "Msza święta" if m['rodzaj'] == 'msza' else (m['nazwa'] or "Zestaw utworów")
+        line = [f"{_ui(dni[d.weekday()])} {d.day} {_ui(mies[d.month - 1])} {d.year}"]
+        if m.get('godzina'):
+            line.append(_ui_t("godz. {a}", a=m['godzina']))
+        if m.get('miejsce'):
+            line.append(m['miejsce'].strip().rstrip(",;"))
+        day = (m.get('dzien') or '').strip()
+        if m['rodzaj'] == 'msza' and m.get('nazwa'):
+            head = f"Msza święta – {m['nazwa']}"
+        if not day and m['rodzaj'] == 'msza':
+            try:
+                import modul_liturgia as ml
+                day = ml.okres_liturgiczny(d)['opis']
+            except Exception:
+                day = ''
+        try:
+            import modul_widoki as mwk
+            accent = mwk.LIT_UI.get(mwk.liturgical_theme(d)) if m['rodzaj'] == 'msza' else None
+        except Exception:
+            accent = None
+        return head, " · ".join(line), day, accent or "#7B2D3A"
+
+    def plan_html(self, songs=None, big=None):
+        """Plan występu do przeglądarki (druk z przeglądarki; A− / A+ – wielkość liter)."""
+        songs = self.set_songs() if songs is None else songs
+        if big is None:
+            big = self.settings.value("plan_duza_czcionka", False, type=bool)
+        rows = self.plan_rows(songs)
+        head, line, day, accent = self.plan_head()
+        e = H.escape
+        cols = self._plan_cols(rows)
+        th = "".join(f"<th class='{c}'>{e(_ui(lab))}</th>" for c, lab in cols)
+        body = []
+        for r in rows:
+            cells = []
+            for c, _ in cols:
+                cells.append(f"<td class='{c}'>{self._plan_cell(r, c, html_mode=True)}</td>")
+            body.append("<tr>" + "".join(cells) + "</tr>")
+        sm, bg = e(_ui("A− mniejsze litery")), e(_ui("A+ duże litery"))
+        return f"""<!DOCTYPE html><html lang="pl"><head><meta charset="utf-8"><title>{e(head)} – {e(line)}</title>
+<style>
+body{{font-family:"DejaVu Sans",Arial,sans-serif;margin:1.6em;font-size:10pt;color:#222}}body.big{{font-size:15pt}}
+.head{{border-left:6px solid {accent};padding:.1em 0 .1em .7em;margin-bottom:.9em}}
+h1{{font-size:1.7em;margin:0;font-weight:bold}}.line{{font-size:1.1em;margin-top:.15em}}.day{{color:#666;font-style:italic}}
+table{{border-collapse:collapse;width:100%}}th{{background:{accent};color:#fff;text-align:left;font-size:.85em;
+padding:.35em .5em;font-weight:bold}}td{{padding:.4em .5em;vertical-align:top;border-bottom:1px solid #ddd}}
+tr:nth-child(even) td{{background:#f6f3ee}}td.n{{color:#888;width:1.5em}}td.part{{color:#555;font-size:.9em;white-space:nowrap}}
+td.title b{{font-size:1.05em}}.small{{color:#888;font-size:.82em}}td.key b{{white-space:nowrap}}td.att{{color:#a02020;font-weight:bold}}
+.foot{{margin-top:1.2em;color:#999;font-size:.8em}}.sz{{float:right}}.sz button{{font-size:11pt;margin-left:.3em}}
+@media print{{body{{margin:0}}.sz{{display:none}}tr{{page-break-inside:avoid}}}}
+</style></head><body class="{'big' if big else ''}"><div class="sz"><button onclick="document.body.classList.remove('big')">{sm}</button>
+<button onclick="document.body.classList.add('big')">{bg}</button></div>
+<div class="head"><h1>{e(head)}</h1><div class="line">{e(line)}</div>{f"<div class='day'>{e(day)}</div>" if day else ""}</div>
+<table><thead><tr>{th}</tr></thead><tbody>{''.join(body)}</tbody></table>
+<div class="foot">{e(_ui("Plan występu"))} · {e(APP_NAME)} {e(VERSION)}</div></body></html>"""
+
+    PLAN_COLS = [('n', "#"), ('part', "Część"), ('title', "Pieśń"), ('arr', "Aranżacja"), ('key', "Tonacja"),
+                 ('perf', "Wykonawca"), ('rem', "Uwagi"), ('att', "Na co zwrócić uwagę")]
+
+    def _plan_cols(self, rows):
+        """Kolumny planu – bez pustych (np. bez „Części” w zestawie bez okazji, bez pustych uwag)."""
+        keep = []
+        for c, lab in self.PLAN_COLS:
+            if c in ('n', 'title') or any(r.get(c) for r in rows):
+                keep.append((c, lab))
+        return keep
+
+    def _plan_cell(self, r, c, html_mode=False, small_pt=None):
+        e = H.escape
+        sm = (lambda t: f"<span class='small'>{e(t)}</span>") if html_mode else \
+             (lambda t: f"<span style='color:#888;font-size:{small_pt}pt'>{e(t)}</span>")
+        if c == 'n':
+            return str(r['n'])
+        if c == 'title':
+            return f"<b>{e(r['title'])}</b>" + (f"<br>{sm(r['book'])}" if r['book'] else "")
+        if c == 'arr':
+            return e(r['arr']) + (f"<br>{sm('(' + r['arr_how'] + ')')}" if r['arr'] and r['arr_how'] else "")
+        if c == 'key':
+            return (f"<b>{e(r['key'])}</b>" if r['key'] else "") + (f"<br>{sm('(' + r['key_how'] + ')')}" if r['key_how'] else "")
+        return e(str(r.get(c) or '')).replace("\n", "<br>")
+
+    def _set_scores_pdf(self, song, want='', sketch=False):
+        """Nuty pieśni do PDF zestawu: want = '1L' / '2L' / '4L' (nazwa pliku), 'all' – wszystkie,
+        '' – aranżacja z zestawu albo preferowana; bez dopasowania – pierwsze nuty. Bez dubli (PDF i MuseScore tej samej nazwy)."""
+        found = self.song_scores_pdf(song, sketch)
+        seen, uniq = set(), []
+        for name, data in sorted(found, key=lambda x: 0 if x[0].lower().endswith('.pdf') else 1):
+            stem = os.path.splitext(name)[0]
+            if stem not in seen:
+                seen.add(stem)
+                uniq.append((name, data))
+        if want == 'all' or len(uniq) <= 1:
+            return uniq
+        if want in ('1L', '2L', '4L'):
+            rx = re.compile(r"(?<![0-9])" + want[0] + r"\s*l(?![a-ząćęłńóśźż])", re.I)
+            hit = [x for x in uniq if rx.search(os.path.splitext(x[0])[0])]
+            if hit:
+                return hit[:1]
+        arr = self.set_arrangements([song]).get(song.get('id'), ("",))[0]     # z zestawu / preferowana / pierwsza
+        hit = [x for x in uniq if os.path.splitext(x[0])[0] == arr] if arr else []
+        return hit[:1] or uniq[:1]
+
+    def set_arrangements(self, songs):
+        """{id pieśni: (wybrana aranżacja, {wszystkie aranżacje pieśni})} – z zestawu albo preferowana, inaczej pierwsza."""
+        out = {}
+        for sg in songs:
+            sid = sg.get('id')
+            if not sid or sid in out:
+                continue
+            stems = [st_ for st_, _, _ in arrangements(self.db, sid)]
+            if not stems:
+                continue
+            arr = self.song_arrangement(sid, sg.get('_uwagi') or {})[0] or stems[0]
+            out[sid] = (arr, set(stems))
+        return out
+
+    @staticmethod
+    def in_arrangement(arrs, sid, name):
+        """Czy plik pieśni należy do wybranej aranżacji (pliki spoza aranżacji, np. osobne nagrania – tak)."""
+        if sid not in arrs:
+            return True
+        arr, stems = arrs[sid]
+        stem = os.path.splitext(name)[0]
+        return stem == arr or stem not in stems
+
+    def export_set_pdf(self, where='zestaw'):
+        """Zestaw w jednym PDF: plan występu (tabela), teksty pieśni i nuty – z zakładek Zestaw, Próba, Występ."""
+        import io
+        songs = self.set_songs()
+        if not songs:
+            QMessageBox.information(self, APP_NAME, "Zestaw jest pusty – najpierw dodaj pieśni.")
+            return
+        st = self.settings
+        d = QDialog(self)
+        d.setWindowTitle("Eksportuj zestaw w PDF")
+        lay = QVBoxLayout(d)
+        lay.addWidget(QLabel(f"<b>{H.escape(self.mass_title())}</b> – {len(songs)} " + _ui("pieśni")))
+        c_plan = QCheckBox("Plan występu (tabela: część, pieśń, aranżacja, tonacja, wykonawca, uwagi)")
+        c_pbig = QCheckBox("Plan występu dużą czcionką")
+        c_pbig.setChecked(st.value("plan_duza_czcionka", False, type=bool))
+        c_psty = QComboBox()
+        for k_, lab_ in self.PLAN_STYLES:
+            c_psty.addItem(lab_, k_)
+        c_psty.setCurrentIndex(max(0, c_psty.findData(st.value("plan_styl", "lista", type=str))))
+        c_psty.setToolTip("Wygląd planu występu w PDF")
+        c_text = QCheckBox("Teksty pieśni")
+        c_sc = QCheckBox("Nuty")
+        for c, k, dflt in ((c_plan, 'plan', True), (c_text, 'teksty', where != 'wystep'), (c_sc, 'nuty', True)):
+            c.setChecked(st.value(f"pdf_zestaw/{where}/{k}", dflt, type=bool))
+            lay.addWidget(c)
+            if c is c_plan:
+                prow = QHBoxLayout()
+                prow.addSpacing(24)
+                prow.addWidget(QLabel("Wygląd:"))
+                prow.addWidget(c_psty, 1)
+                prow.addWidget(c_pbig)
+                lay.addLayout(prow)
+                for w_ in (c_pbig, c_psty):
+                    c_plan.toggled.connect(w_.setEnabled)
+                    w_.setEnabled(c_plan.isChecked())
+        row = QHBoxLayout()
+        row.addSpacing(24)
+        which = QComboBox()
+        for txt, key in (("aranżacja z zestawu / preferowana", ''), ("1L – organista", '1L'), ("2L", '2L'),
+                         ("4L – schola", '4L'), ("wszystkie nuty pieśni", 'all')):
+            which.addItem(txt, key)
+        dflt = st.value("wystep_nuty", "", type=str) if where == 'wystep' else ''
+        which.setCurrentIndex(max(0, which.findData(st.value(f"pdf_zestaw/{where}/ktore", dflt, type=str))))
+        which.setToolTip("Gdy pieśń ma kilka nut: według nazwy pliku (…_1L, …_2L, …_4L) albo aranżacja wybrana w zestawie")
+        c_sc.toggled.connect(which.setEnabled)
+        which.setEnabled(c_sc.isChecked())
+        row.addWidget(QLabel("Które nuty:"))
+        row.addWidget(which, 1)
+        lay.addLayout(row)
+        c_sk = QCheckBox("Nuty ze szkicami (✏️ Szkic: uwagi, oddechy, crescendo…)")
+        c_sk.setChecked(st.value(f"pdf_zestaw/{where}/szkic", True, type=bool))
+        c_sc.toggled.connect(c_sk.setEnabled)
+        c_sk.setEnabled(c_sc.isChecked())
+        srow = QHBoxLayout()
+        srow.addSpacing(24)
+        srow.addWidget(c_sk, 1)
+        lay.addLayout(srow)
+        big = QCheckBox("Duże litery w tekstach (dla słabiej widzących)")
+        big.setChecked(st.value(f"pdf_zestaw/{where}/duze", False, type=bool))
+        lay.addWidget(big)
+        bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        bb.button(QDialogButtonBox.Ok).setText("Zapisz PDF…")
+        bb.accepted.connect(d.accept)
+        bb.rejected.connect(d.reject)
+        lay.addWidget(bb)
+        if not d.exec():
+            return
+        for c, k in ((c_plan, 'plan'), (c_text, 'teksty'), (c_sc, 'nuty'), (big, 'duze'), (c_sk, 'szkic')):
+            st.setValue(f"pdf_zestaw/{where}/{k}", c.isChecked())
+        st.setValue("plan_duza_czcionka", c_pbig.isChecked())
+        st.setValue("plan_styl", c_psty.currentData())
+        want = which.currentData()
+        st.setValue(f"pdf_zestaw/{where}/ktore", want)
+        if not (c_plan.isChecked() or c_text.isChecked() or c_sc.isChecked()):
+            return
+        last = st.value("export_dir", os.path.expanduser("~"))
+        path, _ = QFileDialog.getSaveFileName(self, "Eksportuj zestaw w PDF",
+                                              os.path.join(last, sanitize_name(self.mass_title()) + ".pdf"), "PDF (*.pdf)")
+        if not path:
+            return
+        if not path.lower().endswith('.pdf'):
+            path += '.pdf'
+        st.setValue("export_dir", os.path.dirname(path))
+        QApplication.setOverrideCursor(Qt.WaitCursor)
+        try:
+            from pypdf import PdfReader, PdfWriter
+            wr = PdfWriter()
+            if c_plan.isChecked():
+                wr.append(PdfReader(io.BytesIO(self._plan_pdf(songs))))
+            if c_text.isChecked() or c_sc.isChecked():
+                import tempfile
+                tmp = os.path.join(tempfile.mkdtemp(), "zestaw.pdf")
+                if c_text.isChecked():
+                    export_songbook_pdf(songs, tmp, self.mass_title(),
+                                        (lambda sg: self._set_scores_pdf(sg, want, c_sk.isChecked())) if c_sc.isChecked() else None,
+                                        18 if big.isChecked() else 13)
+                    wr.append(PdfReader(tmp))
+                else:                                       # same nuty – po kolei, z zakładkami
+                    for n, sg in enumerate(songs, 1):
+                        first = len(wr.pages)
+                        for _, data in self._set_scores_pdf(sg, want, c_sk.isChecked()):
+                            try:
+                                wr.append(PdfReader(io.BytesIO(bytes(data))))
+                            except Exception:
+                                pass
+                        if len(wr.pages) > first:
+                            wr.add_outline_item(f"{n}. {sg.get('title', '')}", first)
+            wr.add_metadata({"/Title": self.mass_title(), "/Creator": f"{APP_NAME} {VERSION}"})
+            with open(path, "wb") as f:
+                wr.write(f)
+        except Exception as e:
+            QApplication.restoreOverrideCursor()
+            QMessageBox.warning(self, APP_NAME, _ui_t("Nie udało się zapisać PDF: {a}", a=e))
+            return
+        QApplication.restoreOverrideCursor()
+        self.statusBar().showMessage(_ui_t("Zapisano: {a}", a=path), 8000)
+        QDesktopServices.openUrl(QUrl.fromLocalFile(path))
+
+    PLAN_STYLES = [('lista', "Lista – elegancka, pionowo (bez wąskich kolumn)"),
+                   ('kolor', "Tabela z paskiem w kolorze okresu liturgicznego"),
+                   ('klasyczna', "Tabela klasyczna – pismo szeryfowe, cienkie linie"),
+                   ('kompakt', "Tabela kompaktowa – drobne pismo, dużo pieśni na stronie")]
+
+    def _plan_pdf(self, songs, big=None, style=None):
+        """Plan występu jako PDF. style: 'lista' (pionowo, bez kolumn), 'kolor', 'klasyczna', 'kompakt' (tabele poziomo);
+        big – duże litery. Domyślnie – według ustawień."""
+        from PySide6.QtGui import QPageLayout
+        from PySide6.QtCore import QBuffer, QIODevice
+        st = self.settings
+        if big is None:
+            big = st.value("plan_duza_czcionka", False, type=bool)
+        style = style or st.value("plan_styl", "lista", type=str)
+        if style not in dict(self.PLAN_STYLES):
+            style = 'lista'
+        rows = self.plan_rows(songs)
+        head, line, day, accent = self.plan_head()
+        e = H.escape
+        serif = style in ('lista', 'klasyczna')
+        pt = {'lista': 10.5, 'kolor': 9, 'klasyczna': 9.5, 'kompakt': 7.5}[style] * (1.4 if big else 1)
+        pt = round(pt, 1)
+        small = lambda t, k=0.82: f"<span style='color:#808080;font-size:{round(pt * k, 1)}pt'>{e(t)}</span>"
+        ink = accent if style in ('lista', 'kolor') else "#7B2D3A"
+
+        def rule(color, n=1):                                 # cienka linia na całą szerokość
+            return (f"<table width='100%' cellspacing='0' cellpadding='0'><tr><td bgcolor='{color}'>"
+                    f"<span style='font-size:{n}pt'>&nbsp;</span></td></tr></table>")
+        # --- nagłówek
+        if style == 'kompakt':
+            top = (f"<p style='margin:0'><span style='font-size:{round(pt * 1.7)}pt'><b>{e(head)}</b></span>"
+                   f"&nbsp;&nbsp;<span style='font-size:{round(pt * 1.15, 1)}pt'>{e(line)}</span>"
+                   + (f"&nbsp;&nbsp;{small(day, 1)}" if day else "") + "</p>")
+        elif style == 'klasyczna':
+            top = (f"<p align='center' style='margin:0'><span style='font-size:{round(pt * 2.2)}pt;color:{ink}'>{e(head)}</span></p>"
+                   f"<p align='center' style='margin:0'><span style='font-size:{round(pt * 1.2, 1)}pt'>{e(line)}</span></p>"
+                   + (f"<p align='center' style='margin:0'><i>{small(day, 1)}</i></p>" if day else "")
+                   + "<p style='margin:0'>&nbsp;</p>")
+        else:
+            top = (f"<table width='100%' cellspacing='0' cellpadding='0'><tr><td width='6' bgcolor='{accent}'></td>"
+                   f"<td width='12'></td><td><span style='font-size:{round(pt * (2.1 if serif else 1.9))}pt'><b>{e(head)}</b></span><br>"
+                   f"<span style='font-size:{round(pt * 1.15, 1)}pt'>{e(line)}</span>"
+                   + (f"<br><i>{small(day, 0.95)}</i>" if day else "") + "</td></tr></table><p style='margin:0'>&nbsp;</p>")
+        # --- treść
+        if style == 'lista':
+            parts = []
+            for r in rows:
+                det = []
+                if r['key']:
+                    det.append(f"<b>{e(r['key'])}</b>" + (" " + small("(" + r['key_how'] + ")") if r['key_how'] else ""))
+                if r['perf']:
+                    det.append(e(r['perf']))
+                if r['arr']:
+                    det.append(small(_ui("aranżacja") + ": " + r['arr'] + (f" ({r['arr_how']})" if r['arr_how'] else ""), 0.9))
+                body = (f"<span style='font-size:{round(pt * 1.12, 1)}pt'><b>{e(r['title'])}</b></span>"
+                        + (f"&nbsp; {small(r['book'])}" if r['book'] else ""))
+                if det:
+                    body += "<br>" + " &nbsp;·&nbsp; ".join(det)
+                if r['rem']:
+                    body += f"<br><i>{e(r['rem']).replace(chr(10), '<br>')}</i>"
+                if r['att']:
+                    body += f"<br><span style='color:#A02020'><b>⚠ {e(r['att']).replace(chr(10), '<br>')}</b></span>"
+                part = (f"<span style='color:{ink};font-size:{round(pt * 0.78, 1)}pt'><b>{e(r['part'].upper())}</b></span>"
+                        if r['part'] else "")
+                gap = f"<p style='margin:0'><span style='font-size:{3 if big else 2}pt'>&nbsp;</span></p>"
+                parts.append(gap + f"<table width='100%' cellspacing='0' cellpadding='0'><tr>"
+                             f"<td width='5%'><span style='color:#999999'>{r['n']}</span></td>"
+                             f"<td width='{22 if big else 19}%'>{part}</td><td>{body}</td></tr></table>" + gap + rule('#E4DED3', 0.5))
+            table = "".join(parts)
+        else:
+            cols = self._plan_cols(rows)
+            width = {'n': 4 if big else 3, 'part': 13 if big else 11, 'title': 23, 'arr': 13, 'key': 9, 'perf': 14,
+                     'rem': 13, 'att': 14}
+            tot = sum(width[c] for c, _ in cols)
+            hpt = round(pt * 0.82, 1)
+            if style == 'kolor':
+                hcell = lambda lab: f"<span style='color:#ffffff;font-size:{hpt}pt'><b>{e(_ui(lab))}</b></span>"
+                hbg = f" bgcolor='{accent}'"
+            elif style == 'klasyczna':
+                hcell = lambda lab: f"<span style='color:{ink};font-size:{hpt}pt'><b><i>{e(_ui(lab))}</i></b></span>"
+                hbg = ""
+            else:
+                hcell = lambda lab: f"<span style='font-size:{hpt}pt'><b>{e(_ui(lab))}</b></span>"
+                hbg = " bgcolor='#E8E8E8'"
+            th = "".join(f"<th align='left'{hbg} width='{round(100 * width[c] / tot)}%'>{hcell(lab)}</th>" for c, lab in cols)
+            body = []
+            zebra = {'kolor': '#F6F3EE', 'klasyczna': '#FAF6EE', 'kompakt': '#F2F2F2'}[style]
+            for i, r in enumerate(rows):
+                bg = f" bgcolor='{zebra}'" if i % 2 else ""
+                cells = []
+                for c, _ in cols:
+                    inner = self._plan_cell(r, c, small_pt=round(pt * 0.8, 1))
+                    if c == 'att' and inner:
+                        inner = f"<span style='color:#A02020'><b>{inner}</b></span>"
+                    elif c in ('n', 'part') and inner:
+                        inner = f"<span style='color:#666666'>{inner}</span>"
+                    cells.append(f"<td{bg}>{inner}</td>")
+                body.append("<tr>" + "".join(cells) + "</tr>")
+            table = (f"<table width='100%' cellspacing='0' cellpadding='{5 if big else (3 if style == 'kompakt' else 4)}'>"
+                     f"<thead><tr>{th}</tr></thead><tbody>{''.join(body)}</tbody></table>"
+                     + rule(ink if style == 'klasyczna' else '#CCCCCC', 0.5))
+            if style == 'klasyczna':                      # cienka linia w kolorze pod nagłówkiem strony
+                top += rule(ink, 0.5) + "<p style='margin:0'><span style='font-size:3pt'>&nbsp;</span></p>"
+        foot = f"<p style='margin-top:8px'>{small(_ui('Plan występu') + ' · ' + APP_NAME + ' ' + VERSION, 0.75)}</p>"
+        html = top + table + foot
+        buf = QBuffer()
+        buf.open(QIODevice.WriteOnly)
+        pw = QPdfWriter(buf)
+        pw.setPageSize(QPageSize(QPageSize.A4))
+        pw.setPageOrientation(QPageLayout.Portrait if style == 'lista' else QPageLayout.Landscape)
+        pw.setPageMargins(QMarginsF(16, 14, 16, 14) if style == 'lista' else QMarginsF(14, 12, 14, 12), QPageLayout.Millimeter)
+        pw.setResolution(72)
+        pw.setTitle(f"{head} – {line}")
+        pw.setCreator(f"{APP_NAME} {VERSION}")
+        doc = QTextDocument()
+        f = QFont()
+        f.setFamilies(["Georgia", "Cambria", "Noto Serif", "DejaVu Serif", "Liberation Serif", "Times New Roman"] if serif else
+                      ["Segoe UI", "Calibri", "Noto Sans", "DejaVu Sans", "Liberation Sans", "Arial"])
+        f.setStyleHint(QFont.Serif if serif else QFont.SansSerif)
+        f.setPointSizeF(pt)
+        doc.setDefaultFont(f)
+        doc.setDocumentMargin(0)
+        doc.setHtml(html)
+        doc.setPageSize(QSizeF(pw.width(), pw.height()))
+        doc.print_(pw)
+        buf.close()
+        return bytes(buf.data())
 
     def open_plan(self):
         songs = self.set_songs()
@@ -6450,9 +10655,12 @@ td:nth-child(7){{color:#a02020;font-weight:bold}}@media print{{body{{margin:0}}}
 
     # ================= nuty i nagrania =================
     def refresh_media(self):
+        if hasattr(self, '_prev_cache'):
+            self._prev_cache.clear()                        # pliki mogły się zmienić
         self.att_list.clear()
         self.yt_list.clear()
         sid = (self.song or {}).get('id')
+        pref_stem = preferred_arrangement(self.db.get(sid)) if sid else ""
         if sid:
             for a in self.db.attachments(sid):
                 it = QListWidgetItem(f"[{a['kind']}]  " + (f"{a['opis']}:  " if a['opis'] else "") +
@@ -6463,6 +10671,11 @@ td:nth-child(7){{color:#a02020;font-weight:bold}}@media print{{body{{margin:0}}}
                 if a['name'].lower().endswith(SCORE_EXT):
                     d = self.db.get_derived(a['id'])
                     it.setText(it.text() + ("   ✓ podgląd i MIDI" if d and d['pdf'] else "   (podgląd po konwersji w MuseScore)"))
+                if pref_stem and os.path.splitext(a['name'])[0] == pref_stem:     # preferowana aranżacja
+                    it.setText("✔ " + it.text() + "   " + _ui("(preferowana)"))
+                    f = it.font()
+                    f.setBold(True)
+                    it.setFont(f)
                 self.att_list.addItem(it)
             for line in (self.song.get('youtube') or '').splitlines():
                 if line.strip():
@@ -6471,6 +10684,15 @@ td:nth-child(7){{color:#a02020;font-weight:bold}}@media print{{body{{margin:0}}}
                     it.setData(Qt.UserRole, url)
                     it.setToolTip(url)
                     self.yt_list.addItem(it)
+        self.pref_arr.blockSignals(True)
+        self.pref_arr.clear()
+        arrs = arrangements(self.db, sid) if sid else []
+        self.pref_arr.addItem(_ui("(pierwsze nuty z listy)") if arrs else _ui("(brak nut)"), "")
+        for stem, label, _ in arrs:
+            self.pref_arr.addItem(label, stem)
+        self.pref_arr.setCurrentIndex(max(0, self.pref_arr.findData(preferred_arrangement(self.song))))
+        self.pref_arr.setEnabled(len(arrs) > 1 or bool(preferred_arrangement(self.song)))
+        self.pref_arr.blockSignals(False)
         self.ver_list.clear()
         if sid:
             for v in self.db.versions(sid):
@@ -6571,9 +10793,139 @@ td:nth-child(7){{color:#a02020;font-weight:bold}}@media print{{body{{margin:0}}}
             self.db.set_attachment_desc(aid, text)
             self.refresh_media()
 
+    def _att_menu(self, pos):
+        it = self.att_list.itemAt(pos)
+        if not it:
+            return
+        self.att_list.setCurrentItem(it)
+        name = it.data(Qt.UserRole + 2) or ''
+        stem = os.path.splitext(name)[0]
+        sid = (self.song or {}).get('id')
+        is_arr = any(s_ == stem for s_, _, _ in arrangements(self.db, sid)) if sid else False
+        m = QMenu(self)
+        if is_arr:
+            if preferred_arrangement(self.db.get(sid)) == stem:
+                m.addAction(_ui("✖ To już nie jest preferowana aranżacja"), lambda: self._set_pref_from_menu(""))
+            else:
+                m.addAction(_ui_t("★ Ustaw jako preferowaną aranżację: {a}", a=stem), lambda: self._set_pref_from_menu(stem))
+            m.addSeparator()
+        m.addAction(_ui("➜ Te nuty to inna pieśń – zapisz jako nową pieśń…"), lambda: self._move_arrangement(stem, True))
+        m.addAction(_ui("➜ Przenieś te nuty do innej pieśni…"), lambda: self._move_arrangement(stem, False))
+        m.addSeparator()
+        for txt, fn in (("👁 Podgląd nut", self.preview_attachment), ("Otwórz w programie (MuseScore…)", self.open_attachment),
+                        ("MIDI – odtwarzanie głosów…", self.play_midi), ("Wersja / aranżacja (opis)…", self.describe_attachment),
+                        ("Zapisz jako…", self.save_attachment), ("Usuń", self.delete_attachment)):
+            a = m.addAction(_ui(txt), fn)
+            key = {"👁 Podgląd nut": 'view', "MIDI – odtwarzanie głosów…": 'midi'}.get(txt)
+            if key and key in self.b_att:
+                a.setEnabled(self.b_att[key].isEnabled())
+        m.exec(self.att_list.viewport().mapToGlobal(pos))
+
+    def _set_pref_from_menu(self, stem):
+        sid = (self.song or {}).get('id')
+        if not sid:
+            return
+        self.set_preferred_arrangement(sid, stem)
+        self.song.setdefault('config', {})['aranzacja'] = stem
+        row = self.att_list.currentRow()
+        self.refresh_media()
+        self.att_list.setCurrentRow(row)
+        self.statusBar().showMessage(_ui_t("Preferowana aranżacja: {a}", a=stem or _ui("pierwsze nuty z listy")), 5000)
+
+    def _pref_arr_changed(self, *_):
+        """Preferowana aranżacja – zapis od razu w bazie (bez „Zapisz”), w ustawieniach pieśni."""
+        sid = (self.song or {}).get('id')
+        if not sid:
+            return
+        stem = self.pref_arr.currentData() or ""
+        self.set_preferred_arrangement(sid, stem)
+        self.song.setdefault('config', {})['aranzacja'] = stem
+        row = self.att_list.currentRow()
+        self.refresh_media()
+        self.att_list.setCurrentRow(row)
+        self.statusBar().showMessage(_ui_t("Preferowana aranżacja: {a}", a=stem or _ui("pierwsze nuty z listy")), 5000)
+
+    def set_preferred_arrangement(self, sid, stem):
+        r = self.db.con.execute("SELECT config FROM songs WHERE id=?", (sid,)).fetchone()
+        cfg = json.loads((r['config'] if r else None) or '{}')
+        if stem:
+            cfg['aranzacja'] = stem
+        else:
+            cfg.pop('aranzacja', None)
+        self.db.con.execute("UPDATE songs SET config=? WHERE id=?", (json.dumps(cfg, ensure_ascii=False), sid))
+        self.db.con.commit()
+        self.pilot_invalidate()
+
+    def song_arrangement(self, sid, notes=None):
+        """Aranżacja do użycia: wybrana w zestawie (uwagi) albo preferowana pieśni; „”, gdy brak wyboru.
+        Zwraca (klucz, etykieta, skąd: 'zestaw' / 'preferowana' / '')."""
+        arrs = {stem: label for stem, label, _ in arrangements(self.db, sid)} if sid else {}
+        want = (notes or {}).get('aranzacja')
+        if want and want in arrs:
+            return want, arrs[want], 'zestaw'
+        pref = preferred_arrangement(self.db.get(sid)) if sid else ""
+        if pref and pref in arrs:
+            return pref, arrs[pref], 'preferowana'
+        return "", "", ""
+
+    def arrangement_attachment(self, sid, stem):
+        """Załącznik do pokazania / odtworzenia z danej aranżacji: nuty MuseScore / MusicXML, potem PDF, MIDI, obraz."""
+        for s_, _, atts in arrangements(self.db, sid):
+            if s_ == stem:
+                for ext in (SCORE_EXT, ('.pdf',), ('.mid', '.midi', '.kar'), ('.png', '.jpg', '.jpeg')):
+                    for a in atts:
+                        if a['name'].lower().endswith(ext):
+                            return a['id']
+        return None
+
+    def _side_preview(self, *_):
+        """Kliknięty plik nut (PDF, obraz, MuseScore / MusicXML) – od razu podgląd w prawej kolumnie."""
+        it = self.att_list.currentItem()
+        if not it or not hasattr(self, 'score_view'):
+            return
+        aid, name = it.data(Qt.UserRole), (it.data(Qt.UserRole + 2) or '').lower()
+        if not name.endswith(('.pdf', '.png', '.jpg', '.jpeg') + SCORE_EXT):
+            return
+        import modul_nuty
+        key = aid
+        if key not in self._prev_cache:
+            QApplication.setOverrideCursor(Qt.WaitCursor)
+            msg, pages = "", []
+            try:
+                a = self.db.attachment(aid)
+                data = bytes(a['data'])
+                if name.endswith('.pdf'):
+                    pages = modul_nuty.pdf_pages_to_jpeg(data, width=1100, quality=80, max_pages=20)
+                elif name.endswith(('.png', '.jpg', '.jpeg')):
+                    pages = [data]
+                else:
+                    d = self.db.get_derived(aid)
+                    if d and d['pdf']:
+                        pages = modul_nuty.pdf_pages_to_jpeg(bytes(d['pdf']), width=1100, quality=80, max_pages=20)
+                    else:
+                        th = modul_nuty.mscz_thumbnail(data)
+                        pages = [th] if th else []
+                        msg = _ui("Miniatura 1. strony – pełny podgląd po przeliczeniu w MuseScore (trwa w tle).")
+                        if self.musescore():
+                            self.convert_in_background(aid)
+                        key = None                            # po przeliczeniu – pełny podgląd
+            except Exception as e:
+                msg = _ui_t("Nie da się pokazać tego pliku: {a}", a=e)
+            finally:
+                QApplication.restoreOverrideCursor()
+            if key is not None:
+                self._prev_cache = {k: v for k, v in list(self._prev_cache.items())[-8:]}
+                self._prev_cache[key] = (pages, msg)
+        else:
+            pages, msg = self._prev_cache[key]
+        self.score_view.set_pages(pages, msg)
+        self._prev_aid = aid
+        self.side_tabs.setTabText(1, _ui_t("Nuty: {a}", a=it.data(Qt.UserRole + 2)))
+        self.side_tabs.setCurrentIndex(1)
+
     def _att_buttons(self, *_):
         it = self.att_list.currentItem()
-        for k in ('open', 'save', 'del', 'desc'):
+        for k in ('open', 'save', 'del', 'desc', 'move'):
             self.b_att[k].setEnabled(it is not None)
         name = (it.data(Qt.UserRole + 2) or '').lower() if it else ''
         self.b_att['view'].setEnabled(name.endswith(('.pdf', '.png', '.jpg', '.jpeg') + SCORE_EXT))
@@ -6609,8 +10961,75 @@ td:nth-child(7){{color:#a02020;font-weight:bold}}@media print{{body{{margin:0}}}
             f.write(a['data'])
         return path
 
+    def _watch_edit(self, path, aid):
+        """Plik otwarty do edycji (MuseScore…): po zapisaniu zmian program proponuje wczytać go z powrotem do bazy.
+        MusicXML zapisany w MuseScore jako .mscz (obok) – propozycja dodania jako nowy plik nut pieśni."""
+        if not hasattr(self, '_edits'):
+            self._edits = {}
+            self._edit_timer = QTimer(self, interval=2000, timeout=self._check_edits)
+        try:
+            st = os.stat(path)
+        except OSError:
+            return
+        stem = os.path.splitext(path)[0]
+        self._edits[path] = {'aid': aid, 'mtime': st.st_mtime, 'size': st.st_size, 'mscz': stem + ".mscz",
+                             'mscz_seen': os.path.exists(stem + ".mscz") and not path.lower().endswith('.mscz'),
+                             'asking': False}
+        self._edit_timer.start()
+
+    def _check_edits(self):
+        for path, e in list(self._edits.items()):
+            if e['asking']:
+                continue
+            row = self.db.attachment(e['aid'])
+            if not row:
+                self._edits.pop(path, None)
+                continue
+            try:
+                st = os.stat(path)
+            except OSError:
+                continue
+            if (st.st_mtime, st.st_size) != (e['mtime'], e['size']) and st.st_size > 0:
+                e['asking'] = True
+                time.sleep(0.3)                              # zapis mógł jeszcze trwać
+                with open(path, 'rb') as f:
+                    data = f.read()
+                e['mtime'], e['size'] = st.st_mtime, st.st_size
+                if data != bytes(row['data']):
+                    auto = self.settings.value("edycja_auto_import", False, type=bool)
+                    ok = auto or QMessageBox.question(
+                        self, APP_NAME, _ui_t("Nuty „{a}” zostały zmienione i zapisane w MuseScore.\n"
+                                              "Wczytać nową wersję do bazy (podgląd, MIDI i głosy przeliczą się same)?",
+                                              a=row['name'])) == QMessageBox.Yes
+                    if ok:
+                        self.db.replace_attachment_data(e['aid'], data)
+                        self.convert_in_background(e['aid'])
+                        self.pilot_invalidate()
+                        if getattr(self, '_prev_cache', None) is not None:
+                            self._prev_cache.clear()
+                        self.refresh_media()
+                        self.statusBar().showMessage(_ui_t("Wczytano poprawione nuty: {a}", a=row['name']), 8000)
+                e['asking'] = False
+            mscz = e['mscz']
+            if not e['mscz_seen'] and os.path.exists(mscz) and not path.lower().endswith('.mscz'):
+                e['mscz_seen'] = True                        # MusicXML zapisany w MuseScore jako .mscz
+                e['asking'] = True
+                name = row['name'].rsplit('.', 1)[0] + ".mscz"
+                if QMessageBox.question(self, APP_NAME, _ui_t("MuseScore zapisał nuty jako nowy plik „{a}”.\n"
+                                                              "Dodać go do tej pieśni?", a=name)) == QMessageBox.Yes:
+                    time.sleep(0.3)
+                    with open(mscz, 'rb') as f:
+                        aid = self.db.add_attachment_bytes(row['song_id'], name, f.read(), row['opis'] or "")
+                    self.convert_in_background(aid)
+                    self.refresh_media()
+                    self._watch_edit(mscz, aid)
+                e['asking'] = False
+
     def open_attachment(self):
         path = self._attachment_tempfile()
+        it = self.att_list.currentItem()
+        if path and it:
+            self._watch_edit(path, it.data(Qt.UserRole))
         if path and path.lower().endswith(SCORE_EXT):          # pliki MuseScore – wprost w MuseScore (też AppImage)
             exe = self.musescore()
             if exe:
@@ -6745,6 +11164,10 @@ td:nth-child(7){{color:#a02020;font-weight:bold}}@media print{{body{{margin:0}}}
         self.db.set_derived(aid, pdf or None, mid or None, pos or None)
         self.pilot_invalidate()
         self.refresh_media()
+        if getattr(self, '_prev_aid', None) == aid and self.side_tabs.currentIndex() == 1:   # podgląd czekał na MuseScore
+            for i in range(self.att_list.count()):
+                if self.att_list.item(i).data(Qt.UserRole) == aid:
+                    self.att_list.setCurrentRow(i)
         self.statusBar().showMessage("MuseScore: gotowy podgląd nut i MIDI." if pdf else
                                     "MuseScore nie przeliczył pliku – uruchom Ustawienia → Test MuseScore.", 10000)
 
@@ -6911,6 +11334,9 @@ td:nth-child(7){{color:#a02020;font-weight:bold}}@media print{{body{{margin:0}}}
         remote = [u.toString() for u in e.mimeData().urls() if u.scheme() in ('http', 'https')]
         e.acceptProposedAction()
         lyrics_ext = ('.docx', '.odt', '.txt', '.htm', '.html', '.json')
+        for p in [p for p in local if p.lower().endswith('.lcpak')]:     # paczka pieśni z innej instancji
+            self.import_lcpak(p)
+        local = [p for p in local if not p.lower().endswith('.lcpak')]
         attach, lyrics = [], []
         for p in local:
             low = p.lower()
@@ -7051,16 +11477,29 @@ td:nth-child(7){{color:#a02020;font-weight:bold}}@media print{{body{{margin:0}}}
             return [s for s in (self.db.get(i) for i in ids) if s]
         return [s for s in (self.db.get(r['id']) for r in self.db.search("")) if s]
 
-    def build_songbook(self, scope, scores, title=None, songs=None):
+    def build_songbook(self, scope, scores, title=None, songs=None, voices=None):
+        """Śpiewnik offline HTML. voices – głosy z nut do próby w telefonie (domyślnie dla zestawu)."""
         import modul_html
         songs = self._songbook_songs(scope) if songs is None else songs
         if not songs:
             raise ValueError("Brak pieśni do eksportu.")
         title = title or (f"Zestaw {datetime.date.today()}" if scope == 'set' else "Śpiewnik")
 
+        set_notes_by_sid = {}
+        notes_all, seen0 = self.setlist.all_notes(), {}
+        for part, sid_ in self.set_entries():
+            j = seen0.get(part, 0)
+            seen0[part] = j + 1
+            nn_ = notes_all.get(part) or []
+            set_notes_by_sid.setdefault(sid_, (nn_[j] if j < len(nn_) else {}) or {})
+
         def atts(sid):
             out = []
-            for a in self.db.attachments(sid):
+            arr = self.song_arrangement(sid, set_notes_by_sid.get(sid))[0]
+            lst = list(self.db.attachments(sid))
+            if arr:                                       # nuty wybranej aranżacji – pierwsze
+                lst.sort(key=lambda a: os.path.splitext(a['name'])[0] != arr)
+            for a in lst:
                 low = a['name'].lower()
                 if low.endswith(('.pdf', '.png', '.jpg', '.jpeg')):
                     out.append((a['name'], a['kind'], self.db.attachment(a['id'])['data']))
@@ -7081,9 +11520,28 @@ td:nth-child(7){{color:#a02020;font-weight:bold}}@media print{{body{{margin:0}}}
             nn = notes.get(part) or []
             if not parts or parts[-1][0] != part:
                 parts.append((part, []))
-            parts[-1][1].append({'id': sid, 'notes': {k: v for k, v in ((nn[j] if j < len(nn) else {}) or {}).items() if v}})
+            n_ = {k: v for k, v in ((nn[j] if j < len(nn) else {}) or {}).items() if v}
+            arr, _, how = self.song_arrangement(sid, n_)
+            if arr and not n_.get('aranzacja'):
+                n_['aranzacja'] = arr
+            if not n_.get('tonacja'):                    # tonacja z nut (i ostatniej transpozycji)
+                auto = self.song_key(sid, arr or None)[0]
+                if auto:
+                    n_['tonacja'] = auto
+            parts[-1][1].append({'id': sid, 'notes': n_})
+        if voices is None:
+            voices = scope == 'set'
+
+        def voices_for(song):
+            try:
+                mid = self.song_midi(dict(song, _uwagi=set_notes_by_sid.get(song.get('id'))))
+                return modul_html.voices_data(bytes(mid)) if mid else None
+            except Exception as e:
+                print("głosy do HTML:", e)
+                return None
         return modul_html.build_songbook_html(songs, title, atts if scores else None, scores,
-                                              set_ids=self.set_ids(), progress=progress, set_parts=parts)
+                                              set_ids=self.set_ids(), progress=progress, set_parts=parts,
+                                              voices_for=voices_for if voices else None)
 
     def export_html(self, scope=None):
         if scope is None:
@@ -7095,7 +11553,7 @@ td:nth-child(7){{color:#a02020;font-weight:bold}}@media print{{body{{margin:0}}}
         scores = QMessageBox.question(self, "Śpiewnik offline HTML",
                                       "Dołączyć nuty (PDF i zdjęcia) – tryb dla organisty i chóru na tablecie?\n"
                                       "Plik będzie większy.") == QMessageBox.Yes
-        base = f"Zestaw {datetime.date.today()}" if scope == 'set' else "Spiewnik"
+        base = self.mass_title().replace(":", ".") if scope == "set" else "Spiewnik"
         last = self.settings.value("html_dir", self.settings.value("export_dir", os.path.expanduser("~")))
         path, _ = QFileDialog.getSaveFileName(self, "Śpiewnik offline HTML", os.path.join(last, sanitize_name(base) + ".html"),
                                               "Strona HTML (*.html)")
@@ -7115,15 +11573,59 @@ td:nth-child(7){{color:#a02020;font-weight:bold}}@media print{{body{{margin:0}}}
         finally:
             QApplication.restoreOverrideCursor()
 
+    # ================= diagnostyka zawieszeń =================
+    def diag_folder(self):
+        return os.path.dirname(os.path.abspath(self.db.path))
+
+    def start_diagnostics(self, quiet=False):
+        import modul_diagnostyka as md
+        path = md.start(self.diag_folder(), info=[("wersja", f"{VERSION} ({VERSION_LINE})"), ("baza", self.db.path)])
+        self.settings.setValue("diagnostyka", True)
+        if not quiet:
+            self.statusBar().showMessage(f"Diagnostyka zawieszeń włączona – zapis do: {path}", 10000)
+        return path
+
+    def toggle_diagnostics(self):
+        """Pomoc → Diagnostyka zawieszeń: zapis zawieszeń okna (ze stosem wywołań) i wolnych funkcji do pliku."""
+        import modul_diagnostyka as md
+        box = QMessageBox(self)
+        box.setWindowTitle("Diagnostyka zawieszeń")
+        if md.running():
+            path = md.stop()
+            self.settings.setValue("diagnostyka", False)
+            box.setText("Diagnostyka wyłączona. Dziennik zapisano w pliku:\n\n" + path +
+                        "\n\nWyślij ten plik (i ewentualnie plik „….awarie.txt” obok) autorom programu "
+                        "albo prześlij go w rozmowie – pokaże, co zatrzymywało program.")
+        else:
+            path = self.start_diagnostics(quiet=True)
+            box.setText("Diagnostyka włączona – także po ponownym uruchomieniu programu.\n\nDziennik:\n" + path +
+                        "\n\nPoprowadź pokaz jak zwykle (także z pilota), aż wystąpi zatrzymanie. Potem wyłącz "
+                        "diagnostykę tym samym poleceniem (Pomoc → Diagnostyka zawieszeń) i wyślij plik.\n\n"
+                        "Program zapisuje: każde zawieszenie okna dłuższe niż 0,25 s (miejsce w kodzie, w którym stoi), "
+                        "wolne funkcje (od 40 ms), błędy i ostrzeżenia. Plik nie zawiera tekstów pieśni i nigdzie "
+                        "nie jest wysyłany.")
+        b_dir = box.addButton("📂 Otwórz folder", QMessageBox.ActionRole)
+        box.addButton(QMessageBox.Ok)
+        box.exec()
+        if box.clickedButton() is b_dir:
+            QDesktopServices.openUrl(QUrl.fromLocalFile(os.path.dirname(path)))
+
     # ================= pilot w telefonie =================
-    def open_pilot(self):
+    def open_pilot(self, mode=None):
+        """Pilot w telefonie. mode: None – pełny pilot (menu Pokaz); 'zestaw' / 'nuty' – z widoku Zestaw."""
+        if not isinstance(mode, str):
+            mode = None
         try:
             import modul_pilot
         except Exception as e:
             QMessageBox.critical(self, APP_NAME, f"Brak modułu pilota:\n{e}")
             return
         if self.pilot is None or not self.pilot.running:
+            self.pilot_set = False
             self.pilot = modul_pilot.PilotServer(self.db.path, self)
+            self.pilot.note = _diag
+            if getattr(self, '_pilot_pins', None):  # ponowne włączenie: ten sam PIN – telefony nie tracą połączenia
+                self.pilot.token, self.pilot.view_token = self._pilot_pins
             self.pilot.command.connect(self.on_pilot_command)
             self.pilot.uploaded.connect(self.on_pilot_upload)
             self.pilot.songbook_wanted.connect(self.on_pilot_songbook)
@@ -7137,9 +11639,17 @@ td:nth-child(7){{color:#a02020;font-weight:bold}}@media print{{body{{margin:0}}}
             self._pilot_ver = None
             self.pilot_publish()
             self.pilot_timer.start()
-        dlg = modul_pilot.PilotDialog(self.pilot, self)
-        dlg.resize(420, 560)
-        if dlg.exec() == 2:
+        if mode in ('zestaw', 'nuty'):
+            self.pilot_set = True                   # podgląd na telefonie: slajdy zestawu, także przed pokazem
+            self._pilot_ver = None
+            self.pilot_publish()
+            dlg = modul_pilot.PilotDialog(self.pilot, self, modes=('zestaw', 'nuty'), mode=mode)
+        else:
+            dlg = modul_pilot.PilotDialog(self.pilot, self)
+        dlg.resize(460, 600)
+        res = dlg.exec()
+        self._pilot_pins = (dlg.server.token, dlg.server.view_token)
+        if res == 2:
             self.pilot_timer.stop()
             self.pilot = None
             self.statusBar().showMessage("Pilot wyłączony.", 4000)
@@ -7147,38 +11657,78 @@ td:nth-child(7){{color:#a02020;font-weight:bold}}@media print{{body{{margin:0}}}
             self.statusBar().showMessage(f"Pilot działa: {self.pilot.url(False)}  PIN {self.pilot.token}")
 
     def pilot_invalidate(self):
+        self._pilot_set_cache = (None, None, None)  # baza się zmieniła – dane zestawu i pieśni policz od nowa
+        self._pilot_song_cache = (0, None, [])
         if self.pilot:
             self.pilot.invalidate()
-            self._pilot_ver = None
+            if not self.present:                    # w pokazie slajdy się nie zmieniają – miniatury zostają
+                self._pilot_ver = None
+
+    def _pilot_thumb_step(self):
+        """Kilka miniatur na raz (do ~20 ms), żeby pokaz na rzutniku nie stawał przy dużym zestawie."""
+        import modul_pilot
+        job = self._thumb_job
+        if not job or not self.pilot or not self.pilot.running:
+            self.thumb_timer.stop()
+            return
+        t0 = time.perf_counter()
+        deck, imgs = job['deck'], job['imgs']
+        while len(imgs) < len(deck) and time.perf_counter() - t0 < 0.02:
+            imgs.append(modul_pilot.render_thumb(deck[len(imgs)], paint_slide))
+        if len(imgs) >= len(deck):
+            self.thumb_timer.stop()
+            self.pilot_publish()
 
     def _pilot_deck(self):
         if self.present:
             return self.present.deck, self.present.i
+        if self.pilot_set:                          # pilot zestawu przed pokazem – slajdy zestawu od początku
+            deck = self._pilot_setdeck()
+            if deck:
+                return deck, 0
         return self.deck, max(0, self.thumbs.currentRow())
+
+    def _pilot_setdeck(self):
+        """Slajdy zestawu do podglądu w pilocie (budowane tylko po zmianie zestawu)."""
+        key = (tuple(self.set_entries()), self.sep_chk.isChecked())
+        if self._pilot_set_deck[0] != key:
+            songs = self.set_songs()
+            self._pilot_set_deck = (key, build_set_deck(songs, self.sep_chk.isChecked()) if songs else [])
+        return self._pilot_set_deck[1]
 
     def pilot_publish(self):
         if not self.pilot or not self.pilot.running:
             return
-        import modul_pilot
         deck, idx = self._pilot_deck()
-        ver = f"{id(deck)}-{len(deck)}"
+        base = f"{id(deck)}-{len(deck)}"
         images = None
-        if ver != self._pilot_ver:
-            images = modul_pilot.render_thumbs(deck, paint_slide)
-            self._pilot_ver = ver
+        if base != self._pilot_ver:                 # nowe slajdy – miniatury powstają w tle (thumb_timer)
+            self._pilot_ver = base
+            self._thumb_job = {'deck': deck, 'imgs': [], 'sent': False}
+            self.thumb_timer.start()
+            images = []
+        job = self._thumb_job
+        done = bool(job) and len(job['imgs']) >= len(job['deck'])
+        if done and not job['sent']:
+            images, job['sent'] = list(job['imgs']), True
+        ver = base if done else base + "-p"         # telefon dociąga miniatury, gdy są gotowe
         sid = deck[idx].song_id if deck and 0 <= idx < len(deck) and deck[idx].song_id else None
         if not sid and deck and 0 <= idx < len(deck):     # przerwa między pieśniami – muzycy widzą następną
             sid = next((sl.song_id for sl in deck[idx:] if sl.song_id), None)
         sid = sid or (self.song or {}).get('id')
-        song = self.db.get(sid) if sid else None
-        atts = [{'id': a['id'], 'name': a['name'], 'kind': a['kind']} for a in self.db.attachments(sid)] if sid else []
+        if self._pilot_song_cache[0] != sid:             # pieśń i jej załączniki – raz na pieśń
+            song_ = self.db.get(sid) if sid else None
+            self._pilot_song_cache = (sid, song_, [{'id': a['id'], 'name': a['name'], 'kind': a['kind']}
+                                                  for a in self.db.attachments(sid)] if sid else [])
+        song, atts = self._pilot_song_cache[1], self._pilot_song_cache[2]
         entries, notes = self.set_entries(), self.setlist.all_notes()
-        set_notes, seen = [], {}
-        for part, e_sid in entries:                     # uwagi dla muzyków równolegle do pozycji zestawu
-            j = seen.get(part, 0)
-            seen[part] = j + 1
-            nn = notes.get(part) or []
-            set_notes.append({k: v for k, v in ((nn[j] if j < len(nn) else {}) or {}).items() if v})
+        ckey = (tuple(entries), json.dumps(notes, sort_keys=True, default=str, ensure_ascii=False))
+        if self._pilot_set_cache[0] != ckey:            # zestaw się zmienił – policz raz
+            self._pilot_set_cache = (ckey, self._pilot_set_notes(entries, notes), [
+                {'id': sid_, 'part': part if part != FREE_PART else '', 'song': (self.db.get(sid_) or {}).get('title', ''),
+                 'title': (f"{part}: " if part != FREE_PART else "") + (self.db.get(sid_) or {}).get('title', '')}
+                for part, sid_ in entries])
+        set_notes, setlist = self._pilot_set_cache[1], self._pilot_set_cache[2]
         set_index = -1
         if deck and self.present_set:                   # pozycja zestawu = kolejny ciąg slajdów jednej pieśni
             runs, prev = [], None
@@ -7199,14 +11749,32 @@ td:nth-child(7){{color:#a02020;font-weight:bold}}@media print{{body{{margin:0}}}
             'clean': bool(self.present and self.present.clean),
             'title': (deck[idx].title if deck and 0 <= idx < len(deck) else self.editor_song()['title']),
             'slides': [{'song': s.title} for s in deck],
-            'setlist': [{'id': sid, 'title': (f"{part}: " if part != FREE_PART else "") + (self.db.get(sid) or {}).get('title', '')}
-                        for part, sid in self.set_entries()],
+            'setlist': setlist,
+            'set_title': self.mass_title(), 'set_kind': self.set_kind(),
             'song_id': sid, 'song_title': song['title'] if song else '', 'attachments': atts,
             'set_index': set_index, 'set_notes': set_notes,
             'slide_items': [{'kind': k, 'text': t} for k, t in cur_items],
             'song_ver': hash(tuple((song or {}).get(k, '') for k in ('title', 'refren', 'zwrotki_raw', 'akordy'))) & 0xffffffff,
         }
         self.pilot.publish(state, images)
+
+    def _pilot_set_notes(self, entries, notes):
+        """Uwagi dla muzyków równolegle do pozycji zestawu (aranżacja, tonacja z nut) – liczone raz na zestaw."""
+        set_notes, seen = [], {}
+        for part, e_sid in entries:
+            j = seen.get(part, 0)
+            seen[part] = j + 1
+            nn = notes.get(part) or []
+            sn = {k: v for k, v in ((nn[j] if j < len(nn) else {}) or {}).items() if v}
+            arr = self.song_arrangement(e_sid, sn)[0]
+            if arr and not sn.get('aranzacja'):
+                sn['aranzacja'] = arr
+            if not sn.get('tonacja'):                   # tonacja z nut, gdy nikt jej nie wpisał
+                auto = self.song_key(e_sid, arr or None)[0]
+                if auto:
+                    sn['tonacja'] = auto
+            set_notes.append(sn)
+        return set_notes
 
     @staticmethod
     def _set_run_starts(deck):
@@ -7239,7 +11807,19 @@ td:nth-child(7){{color:#a02020;font-weight:bold}}@media print{{body{{margin:0}}}
 
     def on_pilot_command(self, c):
         cmd, arg = c.get('cmd'), c.get('arg')
+        _diag(f"pilot: {cmd} {'' if arg is None else arg}{' (zestaw)' if c.get('set') else ''}")
         p = self.present
+        if c.get('set') and cmd in ('next', 'prev', 'goto', 'start', 'open_set', 'next_song', 'prev_song') \
+                and not (p and self.present_set):
+            # pilot zestawu: pierwszy ruch otwiera pokaz zestawu (od wskazanego slajdu), nigdy pojedynczej pieśni
+            if not self.set_songs():
+                self.statusBar().showMessage("Pilot zestawu: zestaw jest pusty – dodaj pieśni.", 8000)
+                return
+            self.present_setlist()
+            if self.present and cmd == 'goto' and isinstance(arg, int):
+                self.present.show_index(arg)
+            self.pilot_publish()
+            return
         if cmd in ('next_song', 'prev_song') and p:
             p.do_action(cmd)
             self.pilot_publish()
@@ -7623,25 +12203,29 @@ td:nth-child(7){{color:#a02020;font-weight:bold}}@media print{{body{{margin:0}}}
             pd.setLabelText(os.path.basename(path))
             QApplication.processEvents()
             try:
-                sg = mp.song_from_file(path, cat)
+                # zwykle jedna pieśń; zbiór refrenów psalmów / aklamacji („psalm.pptx”) – każdy slajd osobno
+                found = mp.songs_from_file(path, cat)
             except Exception as e:
                 errors.append(f"{os.path.basename(path)}: {e}")
                 continue
-            if not (sg['refren'].strip() or sg['zwrotki_raw'].strip()):
+            if not any(sg['refren'].strip() or sg['zwrotki_raw'].strip() for sg in found):
                 errors.append(f"{os.path.basename(path)}: brak tekstu na slajdach")
                 continue
-            key = (fold(sg['title']), fold(sg['refren'] + sg['zwrotki_raw']))
             where = os.path.join(cat, os.path.basename(path)) if cat else os.path.basename(path)
-            if key in seen:                         # ta sama pieśń w kilku folderach – raz, z kategorią z podfolderu
-                dup += 1
-                first = songs[seen[key]]
-                if cat and not first['kategoria']:
-                    first['kategoria'] = cat
-                    first['uwagi'] = " | ".join(x for x in (where, sg['uwagi']) if x)
-                continue
-            seen[key] = len(songs)
-            sg['uwagi'] = " | ".join(x for x in (where, sg['uwagi']) if x)
-            songs.append(sg)
+            for sg in found:
+                if not (sg['refren'].strip() or sg['zwrotki_raw'].strip()):
+                    continue
+                key = (fold(sg['title']), fold(sg['refren'] + sg['zwrotki_raw']))
+                if key in seen:                     # ta sama pieśń w kilku folderach – raz, z kategorią z podfolderu
+                    dup += 1
+                    first = songs[seen[key]]
+                    if cat and not first['kategoria']:
+                        first['kategoria'] = cat
+                        first['uwagi'] = " | ".join(x for x in (where, sg['uwagi']) if x)
+                    continue
+                seen[key] = len(songs)
+                sg['uwagi'] = " | ".join(x for x in (where, sg['uwagi']) if x)
+                songs.append(sg)
         pd.setValue(len(items))
         if not songs:
             QMessageBox.warning(self, APP_NAME, "Nie odczytano żadnej pieśni.\n\n" + "\n".join(errors[:12]))
@@ -8089,6 +12673,14 @@ td:nth-child(7){{color:#a02020;font-weight:bold}}@media print{{body{{margin:0}}}
         if self.pilot:
             self.pilot.stop()
         try:
+            self.v_rehearsal.panel.shutdown()
+        except Exception:
+            pass
+        try:
+            self.sketch.flush()
+        except Exception:
+            pass
+        try:
             self.settings.sync()
         except Exception:
             pass
@@ -8174,7 +12766,10 @@ def main():
     app.setWindowIcon(app_icon())
     try:
         import modul_widoki
-        modul_widoki.apply_theme(app, QSettings("LiberCanticorum", "LiberCanticorum").value("pergamin", True, type=bool))
+        qs_ = QSettings("LiberCanticorum", "LiberCanticorum")
+        modul_widoki.apply_theme(app, qs_.value("skorka", "") or
+                                 ('pergamin' if qs_.value("pergamin", True, type=bool) else 'system'),
+                                 qs_.value("ui_lit", "akcent"))
     except Exception:
         pass
     migrate_settings()
@@ -8188,11 +12783,24 @@ def main():
         print("Tłumaczenia:", e)
     w = MainWindow(default_db_path())
     w.show()
+    if os.environ.get("LC_DEBUG") or QSettings("LiberCanticorum", "LiberCanticorum").value("diagnostyka", False, type=bool):
+        try:
+            p = w.start_diagnostics(quiet=True)
+            w.statusBar().showMessage(f"Diagnostyka zawieszeń jest włączona – zapis do: {p}", 12000)
+        except Exception as e:
+            print("Diagnostyka:", e)
     mig = QSettings("LiberCanticorum", "LiberCanticorum").value("migrated_from", "")
     if mig and not QSettings("LiberCanticorum", "LiberCanticorum").value("migrated_info_shown", False, type=bool):
         QSettings("LiberCanticorum", "LiberCanticorum").setValue("migrated_info_shown", True)
         w.statusBar().showMessage(f"Przejęto bazę pieśni z wcześniejszej wersji: {mig} (kopia – oryginał nietknięty).", 15000)
     code = app.exec()
+    try:
+        import modul_diagnostyka
+        if modul_diagnostyka.running():
+            modul_diagnostyka.stop()                       # podsumowanie czasu funkcji na końcu dziennika
+            QSettings("LiberCanticorum", "LiberCanticorum").setValue("diagnostyka", True)
+    except Exception:
+        pass
     # Zakończenie bez sprzątania obiektów Qt przez Pythona: PySide6 + Python 3.14 potrafi przy tym
     # paść (SIGBUS w ~QObject przy destroyQCoreApplication). Dane są już zapisane – zamykamy bazę
     # i ustawienia, a potem kończymy proces od razu.

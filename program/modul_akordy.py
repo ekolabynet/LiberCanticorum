@@ -75,7 +75,7 @@ def transpose_chord(ch, k, flat=False):
 
 def transpose_token(tok, k, flat=False):
     m = re.match(r"^([(\[]*)(.+?)([)\]]*[.,…]*)$", tok)
-    if not m or not RE_CHORD.match(m.group(2)):
+    if not m or not RE_CHORD.match(m.group(2)) or RE_REPEAT.match(m.group(2)):
         return tok
     return m.group(1) + transpose_chord(m.group(2), k, flat) + m.group(3)
 
@@ -99,13 +99,104 @@ def strip_chords(text):
     out = []
     for line in (text or "").splitlines():
         line = line.split(SIDE)[0]
-        line = re.sub(r"\[[^\]]*\]", "", line)
+        line = RE_BRACKET.sub(lambda m: m.group(0) if is_part_title(m.group(1)) else "", line)
         out.append(re.sub(r"[ \t]+$", "", line))
     return "\n".join(out)
 
 
 def has_chords(text):
-    return bool(re.search(r"\[[A-Ha-h][^\]]*\]", text or "")) or SIDE in (text or "")
+    return any(not is_part_title(m.group(1)) for m in RE_BRACKET.finditer(text or "")) or SIDE in (text or "")
+
+
+# ---------------------------------------------------------------------
+# tytuły części: [Kondakion wstępny] – w nawiasie kwadratowym przy słowie, od którego część się zaczyna.
+# Nawias z samymi akordami (albo „bis”, „x2”) to akord / powtórzenie, każdy inny – tytuł części.
+# ---------------------------------------------------------------------
+RE_BRACKET = re.compile(r"\[([^\[\]\n]+)\]")
+
+
+def is_part_title(content):
+    toks = [t for t in re.split(r"\s+", (content or "").replace("/", " / ").strip()) if t]
+    if not toks:
+        return False
+    return not all(is_chord(t) or RE_REPEAT.match(t) or t in ("/", "|") for t in toks)
+
+
+def split_part_titles(text):
+    """Tekst → [(czy_tytuł, kawałek)]; kawałki tekstu bez spacji na brzegach przy tytułach."""
+    out, pos = [], 0
+    for m in RE_BRACKET.finditer(text or ""):
+        if not is_part_title(m.group(1)):
+            continue
+        if m.start() > pos:
+            out.append((False, text[pos:m.start()]))
+        out.append((True, m.group(1).strip()))
+        pos = m.end()
+    if pos < len(text or ""):
+        out.append((False, text[pos:]))
+    return out
+
+
+def strip_part_titles(text):
+    """Usuwa tytuły części (wiersze z samym tytułem znikają)."""
+    out = []
+    for line in (text or "").split("\n"):
+        had = any(t for t, _ in split_part_titles(line))
+        line2 = "".join(c for t, c in split_part_titles(line) if not t)
+        line2 = re.sub(r"[ \t]{2,}", " ", line2).strip() if had else line2
+        if had and not line2:
+            continue
+        out.append(line2)
+    return "\n".join(out)
+
+
+def part_titles_front(text):
+    """„1. [Tytuł] Słowa” → „[Tytuł] 1. Słowa” – tytuł części stoi nad numerem zwrotki."""
+    m = re.match(r"^(\s*\d{1,2}\.\s*)((?:\[[^\[\]\n]+\]\s*)+)(.*)$", text or "", re.S)
+    if m and all(is_part_title(x) for x in re.findall(r"\[([^\]]+)\]", m.group(2))):
+        return m.group(2).strip() + "\n" + m.group(1).strip() + " " + m.group(3).lstrip()
+    return text
+
+
+def part_blocks(text):
+    """Tekst zwrotki → [(czy_tytuł, tekst)]: każdy tytuł części zaczyna nowy blok, pod nim dalszy tekst."""
+    blocks = []
+    for is_t, chunk in split_part_titles(part_titles_front(text)):
+        if is_t:
+            blocks.append((True, chunk))
+        else:
+            c = chunk.strip(" \t\n") if blocks and blocks[-1][0] else chunk.rstrip(" \t\n")
+            if not c.strip():
+                continue
+            if blocks and not blocks[-1][0]:
+                blocks[-1] = (False, blocks[-1][1] + c)
+            else:
+                blocks.append((False, c))
+    return blocks
+
+
+def upper_keep_titles(text):
+    """WERSALIKI dla słów, tytuły części bez zmian."""
+    return "".join(f"[{c}]" if t else c.upper() for t, c in split_part_titles(text))
+
+
+QT_TITLE = "<i><span style='color:#777777;font-size:small'>{}</span></i><br>"
+
+
+def lyric_line_html(line, esc=H.escape, tpl="<span class='pt'>{}</span>"):
+    """Wiersz zwykłego tekstu → HTML; tytuły części małą kursywą nad słowami (tpl – wygląd tytułu;
+    QT_TITLE dla podglądów i PDF z Qt, które nie znają klas CSS)."""
+    pts = split_part_titles(line)
+    out = []
+    for k, (is_t, c) in enumerate(pts):
+        if is_t:
+            h = tpl.format(esc(c))
+            if k == len(pts) - 1 or all(t or not x.strip() for t, x in pts[k + 1:]):
+                h = h.removesuffix("<br>")
+            out.append(h)
+        else:
+            out.append(esc(c.lstrip()) if k and pts[k - 1][0] else esc(c))
+    return "".join(out)
 
 
 # ---------------------------------------------------------------------
@@ -197,6 +288,14 @@ def chordpro_html(title, text, k=0, size=16, flat=False, show=True, color="#b222
     for line in (text or "").splitlines():
         body, _, side = line.partition(SIDE)
         side = side.strip()
+        pts = split_part_titles(body)
+        if any(t for t, _ in pts):                      # tytuł części – mała kursywa nad wierszem
+            titles = " · ".join(c for t, c in pts if t)
+            rows.append(f"<tr><td colspan='2' style='font-size:{max(8, int(size * 0.75))}px;color:#777;"
+                        f"padding-top:{size // 3}px'><i>{H.escape(titles)}</i></td></tr>")
+            body = "".join(c for t, c in pts if not t).lstrip()
+            if not body.strip() and not side:
+                continue
         if not body.strip() and not side:
             rows.append(f"<tr><td style='font-size:{size // 2}px'>&nbsp;</td></tr>")
             continue

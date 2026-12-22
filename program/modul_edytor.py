@@ -92,6 +92,14 @@ def split_ticks(t):
     return out
 
 
+# znaki przy nucie (zapisywane w zdarzeniu, gdy są): 'art' – lista artykulacji, 'dyn' – dynamika, 'words' – tekst nad
+# pięciolinią, 'tempo' – zmiana tempa od tej nuty, 'slur' – 'start' / 'stop', 'wedge' – 'cresc' / 'dim' (początek),
+# 'wedge_stop' – koniec widełek na tej nucie
+ARTS = (('accent', "akcent", ">"), ('staccato', "staccato", "•"), ('tenuto', "tenuto", "–"),
+        ('fermata', "fermata", "𝄐"), ('breath', "oddech", "’"))
+DYNS = ("ppp", "pp", "p", "mp", "mf", "f", "ff", "fff", "sfz")
+
+
 def new_event(step=None, octave=4, alter=0, dur=Q):
     return {'step': step, 'oct': octave, 'alt': alter, 'dur': dur, 'tie': False,
             'lyric': '', 'hyph': False, 'chord': ''}
@@ -313,6 +321,8 @@ class Melody:
                 ev = self.events[i]
                 if first and ev['chord'].strip():
                     lines.append(self._harmony(ev['chord']))
+                if first:
+                    lines.extend(self._directions(ev))
                 pieces = split_ticks(ln)
                 for pj, (base, dot) in enumerate(pieces):
                     d = base * 3 // 2 if dot else base
@@ -336,9 +346,13 @@ class Melody:
                         if ev['alt'] != want:
                             x.append('<accidental>' + {-2: 'flat-flat', -1: 'flat', 0: 'natural', 1: 'sharp', 2: 'double-sharp'}[ev['alt']] + '</accidental>')
                         shown[key] = ev['alt']
-                    if tie_start or tie_stop:
-                        x.append('<notations>' + ('<tied type="stop"/>' if tie_stop else '') +
-                                 ('<tied type="start"/>' if tie_start else '') + '</notations>')
+                    nots = ('<tied type="stop"/>' if tie_stop else '') + ('<tied type="start"/>' if tie_start else '')
+                    if first and pj == 0:
+                        nots += self._notations(ev, start=True)
+                    if pj == len(pieces) - 1:
+                        nots += self._notations(ev, start=False)
+                    if nots:
+                        x.append('<notations>' + nots + '</notations>')
                     if first and pj == 0 and ev['lyric'].strip() and not is_rest(ev):
                         syl = ('middle' if ev['hyph'] else 'end') if prev_word_open else ('begin' if ev['hyph'] else 'single')
                         prev_word_open = ev['hyph']
@@ -390,6 +404,46 @@ class Melody:
             lines.append('</part>')
         lines.append('</score-partwise>')
         return '\n'.join(lines).encode('utf-8')
+
+    @staticmethod
+    def _directions(ev):
+        out = []
+        if ev.get('wedge_stop'):
+            out.append('<direction><direction-type><wedge type="stop"/></direction-type></direction>')
+        if ev.get('tempo'):
+            out.append(f'<direction placement="above"><direction-type><metronome><beat-unit>quarter</beat-unit>'
+                       f'<per-minute>{int(ev["tempo"])}</per-minute></metronome></direction-type>'
+                       f'<sound tempo="{int(ev["tempo"])}"/></direction>')
+        if ev.get('words'):
+            out.append(f'<direction placement="above"><direction-type><words font-style="italic">'
+                       f'{escape(ev["words"])}</words></direction-type></direction>')
+        if ev.get('dyn'):
+            out.append(f'<direction placement="below"><direction-type><dynamics><{ev["dyn"]}/></dynamics>'
+                       f'</direction-type></direction>')
+        if ev.get('wedge'):
+            out.append(f'<direction placement="below"><direction-type><wedge type="'
+                       f'{"crescendo" if ev["wedge"] == "cresc" else "diminuendo"}"/></direction-type></direction>')
+        return out
+
+    @staticmethod
+    def _notations(ev, start=True):
+        """Znaki na początku nuty (artykulacje, fermata, początek łuku) albo na końcu (oddech, koniec łuku)."""
+        art = ev.get('art') or []
+        x = ""
+        if start:
+            a = "".join(f"<{k}/>" for k in ('accent', 'staccato', 'tenuto') if k in art)
+            if a:
+                x += f"<articulations>{a}</articulations>"
+            if 'fermata' in art:
+                x += '<fermata type="upright"/>'
+            if ev.get('slur') == 'start':
+                x += '<slur type="start" number="1"/>'
+        else:
+            if ev.get('slur') == 'stop':
+                x += '<slur type="stop" number="1"/>'
+            if 'breath' in art:
+                x += "<articulations><breath-mark/></articulations>"
+        return x
 
     def _tied_from_prev(self, i):
         a, b = self.events[i - 1], self.events[i]
@@ -512,8 +566,30 @@ class Melody:
         if part is None:
             return mel
         div, chord, word_open = Q, '', False
+        pend = {}                                        # znaki z <direction> – do najbliższej nuty
         for meas in part.findall('measure'):
             for el in meas:
+                if el.tag == 'direction':
+                    for dt in el.findall('direction-type'):
+                        dy = dt.find('dynamics')
+                        if dy is not None and len(dy):
+                            pend['dyn'] = dy[0].tag
+                        wd = dt.findtext('words')
+                        if wd and wd.strip():
+                            pend['words'] = (pend.get('words', '') + ' ' + wd.strip()).strip()
+                        wg = dt.find('wedge')
+                        if wg is not None:
+                            if wg.get('type') == 'stop':
+                                pend['wedge_stop'] = True
+                            else:
+                                pend['wedge'] = 'cresc' if wg.get('type') == 'crescendo' else 'dim'
+                    snd = el.find('sound')
+                    if snd is not None and snd.get('tempo'):
+                        if mel.events:
+                            pend['tempo'] = int(float(snd.get('tempo')))
+                        else:
+                            mel.tempo = int(float(snd.get('tempo')))
+                    continue
                 if el.tag == 'attributes':
                     div = int(el.findtext('divisions') or div)
                     if el.find('key/fifths') is not None:
@@ -543,6 +619,20 @@ class Melody:
                             ev['hyph'] = (ly.findtext('syllabic') or 'single') in ('begin', 'middle')
                     if chord:
                         ev['chord'], chord = chord, ''
+                    nt = el.find('notations')
+                    if nt is not None:
+                        art = [a.tag for a in nt.iter() if a.tag in ('accent', 'staccato', 'tenuto')]
+                        if nt.find('fermata') is not None:
+                            art.append('fermata')
+                        if nt.find('.//breath-mark') is not None:
+                            art.append('breath')
+                        if art:
+                            ev['art'] = art
+                        for sl in nt.findall('slur'):
+                            ev['slur'] = 'start' if sl.get('type') == 'start' else 'stop'
+                    if pend and (not is_rest(ev) or pend.get('wedge_stop') or pend.get('tempo')):
+                        ev.update(pend)
+                        pend = {}
                     prev = mel.events[-1] if mel.events else None
                     if prev and prev['tie'] and not is_rest(ev) and pitch(prev) == pitch(ev) and not ev['lyric'] and not ev['chord']:
                         prev['dur'] += ev['dur']           # nuty związane łukiem → jedna
@@ -971,6 +1061,7 @@ class ScoreCanvas(QWidget):
                        "Ctrl+L – słowa, Ctrl+K – akordy.")
             return
         chosen = set(self.sel_range())
+        xpos = {}
         for si, sysm in enumerate(systems):
             top = y0 + si * sh
             end_x = sysm[-1][2] + sysm[-1][3]
@@ -999,6 +1090,8 @@ class ScoreCanvas(QWidget):
                     tie_from = (x, self.ypos(ev, top), pitch(ev)) if (not is_rest(ev) and (not last_piece or tie_on)) else None
                     if first and pj == 0:
                         self.draw_texts(p, ev, x, top, i, selc)
+                        self.draw_marks(p, ev, x, top, selc)
+                        xpos[i] = (x, top)
                 bx = mx + mw
                 p.setPen(QPen(QColor("#111"), 1))
                 p.drawLine(QPointF(bx, top), QPointF(bx, top + 4 * SP))
@@ -1012,6 +1105,7 @@ class ScoreCanvas(QWidget):
                     p.setFont(sf)
                     p.drawText(QPointF(16, top - 6), str(k + (0 if self.mel.pickup else 1)))
                     p.setFont(self.font())
+        self.draw_spanners(p, xpos, None)
 
     def ypos(self, ev, top):
         d = ev['oct'] * 7 + ev['step']
@@ -1216,6 +1310,67 @@ class ScoreCanvas(QWidget):
             p.drawEllipse(QPointF(x + SP * 1.9, dy), 1.8, 1.8)
         return QRectF(x - 4, min(y, top) - SP, SP * 2.2, max(y, top + 4 * SP) - min(y, top) + 2 * SP)
 
+    def draw_marks(self, p, ev, x, top, color):
+        """Znaki przy nucie: artykulacje nad nutą, dynamika pod pięciolinią, tekst i tempo nad."""
+        art = ev.get('art') or []
+        y = top - 0.9 * SP
+        f = QFont(self.font())
+        f.setBold(True)
+        p.setFont(f)
+        p.setPen(QColor("#1F5FD0"))
+        glyph = dict((k, g) for k, _, g in ARTS)
+        k = 0
+        for a in ('accent', 'staccato', 'tenuto', 'fermata'):
+            if a in art:
+                p.drawText(QPointF(x + 1, y - k * 1.1 * SP), glyph[a])
+                k += 1
+        if 'breath' in art:
+            p.drawText(QPointF(x + SP * 2.2, top - 0.2 * SP), "’")
+        if ev.get('dyn'):
+            fd = QFont("DejaVu Serif")
+            fd.setPointSize(self.font().pointSize())
+            fd.setBold(True)
+            fd.setItalic(True)
+            p.setFont(fd)
+            p.drawText(QPointF(x - 2, top + 4 * SP + 1.6 * SP), ev['dyn'])
+        txt = " ".join(t for t in ((f"♩ = {ev['tempo']}" if ev.get('tempo') else ""), ev.get('words') or "") if t)
+        if txt:
+            fi = QFont(self.font())
+            fi.setItalic(True)
+            p.setFont(fi)
+            p.drawText(QPointF(x, top - 3.6 * SP), txt)
+        p.setFont(self.font())
+
+    def draw_spanners(self, p, xpos, systems_top):
+        """Łuki legato i widełki: od nuty 'start' do nuty 'stop' (w jednym systemie albo do końca systemu)."""
+        p.setPen(QPen(QColor("#1F5FD0"), 1.4))
+        p.setBrush(Qt.NoBrush)
+        open_slur = open_wedge = None
+        for i, ev in enumerate(self.mel.events):
+            if i not in xpos:
+                continue
+            x, top = xpos[i]
+            if ev.get('slur') == 'start':
+                open_slur = (x, top)
+            elif ev.get('slur') == 'stop' and open_slur:
+                sx, st = open_slur
+                if st == top and x > sx:
+                    path = QPainterPath(QPointF(sx + 6, top - 0.5 * SP))
+                    path.quadTo(QPointF((sx + x) / 2 + 6, top - 2.2 * SP), QPointF(x + 6, top - 0.5 * SP))
+                    p.drawPath(path)
+                open_slur = None
+            if ev.get('wedge_stop') and open_wedge:
+                sx, st, kind = open_wedge
+                if st == top and x > sx:
+                    yb = top + 4 * SP + 1.2 * SP
+                    h = 0.6 * SP
+                    a, b = (sx, x) if kind == 'cresc' else (x, sx)
+                    p.drawLine(QPointF(a, yb), QPointF(b, yb - h))
+                    p.drawLine(QPointF(a, yb), QPointF(b, yb + h))
+                open_wedge = None
+            if ev.get('wedge'):
+                open_wedge = (x + 4, top, ev['wedge'])
+
     def draw_texts(self, p, ev, x, top, i, color):
         fm = QFontMetrics(self.font())
         ly_y = top + 4 * SP + 3.4 * SP
@@ -1321,6 +1476,8 @@ class MelodyEditor(QDialog):
                                ("Słowa (Ctrl+L)", lambda: self._mode('lyric'), ""),
                                ("Akordy (Ctrl+K)", lambda: self._mode('chord'), ""),
                                ("⇅ Transponuj…", self.transpose_dialog, "Całość z tonacją i akordami albo zaznaczone nuty"),
+                               ("𝄐 Znaki…", self.marks_menu, "Akcent, staccato, tenuto, fermata, oddech, dynamika, "
+                                "crescendo, łuk legato, tempo i tekst przy zaznaczonych nutach"),
                                ("Eksport MusicXML…", self.export_xml, "Do MuseScore i innych programów"),
                                ("Eksport MIDI…", self.export_midi, ""),
                                ("🌍 Udostępnij na MuseScore.com…", lambda: share_musescore(self, self.export_xml),
@@ -1349,6 +1506,62 @@ class MelodyEditor(QDialog):
         for w in (self.e_title, self.c_key, self.c_meter, self.c_pick, self.s_tempo):
             w.setFocusPolicy(Qt.ClickFocus)
         self.canvas.setFocus()
+
+    def marks_menu(self):
+        """Znaki przy zaznaczonych nutach (także te, które przyszły ze szkicu)."""
+        from PySide6.QtWidgets import QMenu, QInputDialog
+        from PySide6.QtGui import QCursor
+        c = self.canvas
+        sel = [i for i in c.sel_range() if 0 <= i < len(self.mel.events)]
+        if not sel:
+            self.status.setText("Najpierw zaznacz nutę (klik) albo kilka nut (Shift+klik).")
+            return
+        evs = [self.mel.events[i] for i in sel]
+        m = QMenu(self)
+
+        def change(fn):
+            c.push_undo()
+            fn()
+            c.touch()
+            c.changed.emit()
+        for key, label, glyph in ARTS:
+            on = all(key in (e.get('art') or []) for e in evs)
+            a = m.addAction(f"{glyph}  {label}")
+            a.setCheckable(True)
+            a.setChecked(on)
+
+            def tog(_=False, key=key, on=on):
+                for e in evs:
+                    art = [x for x in (e.get('art') or []) if x != key]
+                    if not on:
+                        art.append(key)
+                    e['art'] = art
+            a.triggered.connect(lambda _=False, f=tog: change(f))
+        dm = m.addMenu("Dynamika")
+        for d in DYNS + ("",):
+            a = dm.addAction(d or "(bez)")
+            a.triggered.connect(lambda _=False, d=d: change(lambda: [e.update(dyn=d) for e in evs[:1]]))
+        if len(sel) > 1:
+            m.addAction("＜ crescendo (od pierwszej do ostatniej zaznaczonej)",
+                        lambda: change(lambda: (evs[0].update(wedge='cresc'), evs[-1].update(wedge_stop=True))))
+            m.addAction("＞ decrescendo (od pierwszej do ostatniej zaznaczonej)",
+                        lambda: change(lambda: (evs[0].update(wedge='dim'), evs[-1].update(wedge_stop=True))))
+            m.addAction("⌒ łuk legato (od pierwszej do ostatniej zaznaczonej)",
+                        lambda: change(lambda: (evs[0].update(slur='start'), evs[-1].update(slur='stop'))))
+
+        def ask(key, title, label):
+            t, ok = QInputDialog.getText(self, title, label, text=str(evs[0].get(key) or ""))
+            if ok:
+                val = t.strip()
+                if key == 'tempo':
+                    val = int(re.sub(r"\D", "", val) or 0) or None
+                change(lambda: evs[0].update({key: val}))
+        m.addAction("♩= Zmiana tempa od tej nuty…", lambda: ask('tempo', "Tempo", "Ćwierćnuta = (puste – bez zmiany):"))
+        m.addAction("Aa Tekst nad pięciolinią…", lambda: ask('words', "Tekst", "Tekst (np. rit., a tempo, cicho):"))
+        m.addSeparator()
+        m.addAction("✕ Usuń znaki z zaznaczonych nut", lambda: change(lambda: [
+            [e.pop(k, None) for k in ('art', 'dyn', 'words', 'tempo', 'slur', 'wedge', 'wedge_stop')] for e in evs]))
+        m.exec(QCursor.pos())
 
     def transpose_dialog(self):
         from PySide6.QtWidgets import QInputDialog

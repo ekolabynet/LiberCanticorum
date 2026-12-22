@@ -94,16 +94,112 @@ _ROLE_WORDS = [('S', ("sopran", "soprano", "women", "kobiety", "melodia")), ('A'
 
 
 def voice_roles(voices):
-    """Rola każdego głosu: S/A/T/B (z nazwy ścieżki albo z wysokości), X gdy nie da się ustalić."""
-    roles = []
-    n = len(voices)
+    """Rola każdego głosu: S/A/T/B – z nazwy (Sopran, Alt, Tenor, Bas…; też nadanej w Próbie), a gdy nazwa nic
+    nie mówi – z wysokości głosów; X – akordy i głosy, których nie da się przypisać."""
+    roles = [None] * len(voices)
     for i, v in enumerate(voices):
+        if getattr(v, 'chords', False):
+            roles[i] = 'X'
+            continue
         low = v.name.lower()
-        role = next((r for r, words in _ROLE_WORDS if any(w in low for w in words)), None)
-        if role is None:
-            role = "SATB"[round(i * 3 / (n - 1))] if 1 < n <= 4 else ('S' if n == 1 else 'X')
-        roles.append(role)
+        roles[i] = next((r for r, words in _ROLE_WORDS if any(w in low for w in words)), None)
+    rest = sorted([i for i, r in enumerate(roles) if r is None], key=lambda i: -voices[i].mean_pitch)
+    taken = {r for r in roles if r}
+    free = [r for r in "SATB" if r not in taken]
+    if rest:
+        if len(rest) == 1:
+            pick = [free[0]] if free else ['X']
+        elif len(rest) == 2 and set(free) >= set("SATB"):
+            pick = ['S', 'B' if voices[rest[1]].mean_pitch < 55 else 'A']
+        elif len(rest) == 3 and set(free) >= set("SATB"):
+            pick = ['S', 'A', 'B' if voices[rest[2]].mean_pitch < 52 else 'T']
+        else:
+            pick = free[:len(rest)]
+        for k, i in enumerate(rest):
+            roles[i] = pick[k] if k < len(pick) else 'X'
     return roles
+
+
+# zastępstwa, gdy pieśń nie ma danego głosu: tenor śpiewa bas (albo melodię), bas – tenor, alt i sopran – melodię
+SUBST = {'S': ('S',), 'A': ('S',), 'T': ('B', 'S'), 'B': ('T', 'S')}
+ROLE_GEN = {'S': "sopranu", 'A': "altu", 'T': "tenoru", 'B': "basu"}
+
+
+def load_voices(midi_bytes, names='proba', settings=None, split=True):
+    """Głosy z MIDI. names='proba' – nazwy nadane w zakładce Próba (gdy są), 'midi' – nazwy ścieżek z pliku.
+    → (głosy z nutami, zbiór numerów głosów nazwanych w Próbie)."""
+    import modul_nuty as N
+    raw, _ = N.load_midi(midi_bytes)
+    voices = N.prepare_voices(raw, split=split)
+    renamed = set()
+    if names == 'proba':
+        try:
+            import modul_proba as P
+            before = [v.name for v in voices]
+            P.apply_saved_names(voices, midi_bytes, settings)
+            renamed = {i for i, v in enumerate(voices) if v.name != before[i]}
+        except Exception:
+            pass
+    keep = [i for i, v in enumerate(voices) if v.notes]
+    return [voices[i] for i in keep], {keep.index(i) for i in renamed if i in keep}
+
+
+def voice_plan(voices, sel="SATB", names='proba', renamed=(), fallback=True):
+    """Co powstanie z głosów pieśni: [(rola, etykieta pliku, nr głosu, rola zastępcza albo None)] oraz opis
+    dla ludzi: [(rola, 'jest' / 'zastępstwo' / 'brak', tekst)]. Pieśń jednogłosowa – jeden plik „Melodia”."""
+    sung = [i for i, v in enumerate(voices) if not getattr(v, 'chords', False)]
+    roles = voice_roles(voices)
+    for i, v in enumerate(voices):
+        if getattr(v, 'chords', False):
+            roles[i] = 'X'
+    label = {}
+    for i, v in enumerate(voices):
+        r = roles[i]
+        if names == 'midi':                              # nazwa ścieżki z pliku (bez dopisanego „Sopran  (…)”)
+            m = re.match(r".*?  \((.*)\)$", v.name)
+            label[i] = (m.group(1) if m else v.name).strip() or ROLE_NAMES.get(r, "Głos")
+        elif i in renamed or r == 'X':
+            label[i] = v.name.split('  (')[0].strip() or ROLE_NAMES.get(r, "Głos")
+        else:
+            same = [j for j in range(len(voices)) if roles[j] == r]
+            label[i] = ROLE_NAMES[r] + (f" {same.index(i) + 1}" if len(same) > 1 else "")
+    items, desc = [], []
+    if len(sung) <= 1:                                   # unisono: nagranie „całość” = melodia dla wszystkich
+        desc.append(('S', 'jest', "jednogłosowo – wszyscy śpiewają melodię (nagranie „całość”)"))
+        return items, desc, label
+    top = max(sung, key=lambda i: voices[i].mean_pitch)
+    for r in "SATB":
+        own = [i for i in sung if roles[i] == r]
+        if own:
+            desc.append((r, 'jest', ", ".join(label[i] for i in own)))
+            if r in sel:
+                items += [(r, label[i], i, None) for i in own]
+            continue
+        sub = None
+        for cand in SUBST[r]:
+            pool = [i for i in sung if roles[i] == cand]
+            if pool:
+                sub = (pool[0], cand)
+                break
+        if sub is None:
+            sub = (top, 'S')
+        src = label[sub[0]] if sub[1] != 'S' or roles[sub[0]] == 'S' else "melodia"
+        if fallback:
+            desc.append((r, 'zastępstwo', f"brak głosu {ROLE_GEN[r]} – w zamian: {src}"))
+            if r in sel:
+                items.append((r, f"{ROLE_NAMES[r]} (w zamian: {src})", sub[0], sub[1]))
+        else:
+            desc.append((r, 'brak', f"brak głosu {ROLE_GEN[r]} – bez nagrania"))
+    if 'X' in sel:
+        items += [('X', label[i], i, None) for i in range(len(voices)) if roles[i] == 'X']
+    return items, desc, label
+
+
+def describe_song(midi_bytes, sel="SATB", names='proba', settings=None, fallback=True):
+    """Krótki opis głosów pieśni do okna eksportu i do pliku „Głosy w nagraniach”."""
+    voices, renamed = load_voices(midi_bytes, names, settings)
+    items, desc, label = voice_plan(voices, sel, names, renamed, fallback)
+    return {'glosy': [label[i] for i in range(len(voices))], 'opis': desc, 'pliki': [it[1] for it in items]}
 
 
 def count_files(n_voices_sel, variants, tempos):
@@ -127,15 +223,13 @@ def render_song(midi_bytes, out_dir, prefix, opts=None, progress=None):
     sf = soundfont()
     sr = B.SR
     vinstr = o['voice_instr'] if sf is not None and sf.preset_name(*map(int, o['voice_instr'].split(':')[1:])) else \
-        ('sf:0:52' if sf is not None else 'wb:proste')
+        ('sf:0:52' if sf is not None else 'wb:aa')
     binstr = o['bg_instr'] if sf is not None and o['bg_instr'] and sf.preset_name(*map(int, o['bg_instr'].split(':')[1:])) \
         else vinstr
-    raw, _ = N.load_midi(midi_bytes)
-    voices = [v for v in N.prepare_voices(raw, split=o['split']) if v.notes]
+    voices, renamed = load_voices(midi_bytes, o.get('names', 'proba'), o.get('settings'), o['split'])
     if not voices:
         raise RuntimeError("W pliku MIDI nie ma nut.")
-    roles = voice_roles(voices)
-    chosen = [i for i, r in enumerate(roles) if r in sel] if len(voices) > 1 else []
+    items, _desc, _lab = voice_plan(voices, sel, o.get('names', 'proba'), renamed, o.get('fallback', True))
     rms = lambda x: float(np.sqrt(np.mean(x ** 2))) if len(x) else 0.0
     os.makedirs(out_dir, exist_ok=True)
     files = []
@@ -164,13 +258,8 @@ def render_song(midi_bytes, out_dir, prefix, opts=None, progress=None):
         if 'full' in variants or len(voices) == 1:
             mix = full + (harm_n * 0.35 if binstr != vinstr else 0)
             files.append(_write(os.path.join(out_dir, f"{_safe(prefix)} – całość{suffix}.{fmt}"), mix, sr, fmt))
-        used = {}
-        for i in chosen:
-            role = roles[i]
-            used[role] = used.get(role, 0) + 1
-            name = ROLE_NAMES[role] + (f" {used[role]}" if roles.count(role) > 1 else "")
-            if role == 'X':
-                name = _safe(voices[i].name.split('  (')[0])
+        for role, label, i, _sub in items:
+            name = _safe(label)
             if 'bg' in variants:
                 files.append(_write(os.path.join(out_dir, f"{_safe(prefix)} – {name} z podkładem{suffix}.{fmt}"),
                                     parts[i] + harm_n * o['bg'], sr, fmt))

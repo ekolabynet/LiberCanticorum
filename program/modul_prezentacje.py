@@ -271,6 +271,101 @@ def song_from_file(path, category="", source=""):
     return song_from_slides(read_slides(path), title_from_filename(path), category, source)
 
 
+# ---------------------------------------------------------------- zbiór krótkich tekstów (refreny psalmów, aklamacje)
+# Prezentacja „psalm.pptx” bywa ZBIOREM: na każdym slajdzie refren innego psalmu responsoryjnego (albo inna aklamacja).
+# Taki plik to wiele osobnych „pieśni”, a nie jedna pieśń ze zwrotkami.
+# nazwa pliku lub folderu, która mówi „to zbiór”: psalm(y), psalmy responsoryjne, refreny (psalmów), aklamacje
+RE_COLL_NAME = re.compile(r"^(psalm|psalmy|psalmy responsoryjne|psalm responsoryjny|refreny|refreny psalmow|aklamacja|"
+                          r"aklamacje|aklamacje przed ewangelia|spiewy przed ewangelia)( \d+)?$")
+RE_COLL_LABEL = re.compile(r"^\s*(ref(ren)?|r|aklamacja|antyfona|psalm(\s+responsoryjny)?)\s*[.:]\s*", re.I)
+RE_SIGLUM = re.compile(r"^\s*\(?\s*(ps|psalm|iz|łk|lk|mt|mk|j|jk|flp|kol|ef|rz|dz|ap|wj|pwt|dn|syr|1\s*sm|tb)\.?\s*\d[\d,\s.\-–ab]*\)?\s*$",
+                       re.I)
+
+
+def _blocks(slides):
+    out = []
+    for sl in slides:
+        lines = [re.sub(r"\s{2,}", " ", re.sub(r"[\uf000-\uf0ff]", " ", l).replace('\xa0', ' ').replace('\t', ' ')).strip()
+                 for l in sl]
+        lines = [l for l in lines if l]
+        if lines:
+            out.append(lines)
+    return out
+
+
+def collection_hint(path, category=""):
+    """Nazwa pliku albo folderu (kategorii) to „psalm”, „psalmy”, „aklamacje”… → tekst podpowiedzi, inaczej ""."""
+    names = [title_from_filename(path), os.path.basename(os.path.dirname(path)), category or ""]
+    return " ".join(n for n in names if RE_COLL_NAME.match(_fold(n)))
+
+
+def is_collection(slides, hint):
+    """Zbiór refrenów/aklamacji: nazwa pliku lub folderu to wskazuje (psalm, aklamacje…), slajdy krótkie i raczej
+    się nie powtarzają (pojedynczy psalm ma refren powtarzany po każdej zwrotce – to nie zbiór)."""
+    if not hint:
+        return False
+    bl = _blocks(slides)
+    if len(bl) < 2:
+        return False
+    keys = [_fold(" ".join(b)) for b in bl]
+    dup = len(keys) - len(set(keys))
+    words = sorted(len(" ".join(b).split()) for b in bl)
+    median = words[len(words) // 2]
+    return dup <= max(1, 0.35 * len(bl)) and median <= 14 and max(len(b) for b in bl) <= 9
+
+
+def collection_songs(blocks, category="", source="", kind=None, hint=""):
+    """Każdy blok (slajd / zwrotka) → osobna pozycja; tytuł z tekstu, sigla („Ps 126”) do uwag, bez powtórzeń."""
+    kind = kind or ('aklamacja' if re.search(r"aklamac", hint or "", re.I) else
+                    'psalm' if re.search(r"psalm|responsor", hint or "", re.I) else 'refren')
+    if not RE_COLL_NAME.match(_fold(category or "")):         # kategoria z nazwy zbioru, nie z folderu nadrzędnego
+        category = {'psalm': "Psalm", 'aklamacja': "Aklamacje"}.get(kind, category)
+    caps = _mostly_caps([l for b in blocks for l in b])
+    out, seen = [], set()
+    for b in blocks:
+        lines = [_uncaps(l) if caps else l for l in b]
+        lines = [RE_COLL_LABEL.sub("", l).strip() if i == 0 or RE_COLL_LABEL.match(l) else l for i, l in enumerate(lines)]
+        sig = [l.strip("() ") for l in lines if RE_SIGLUM.match(l)]
+        lines = [l for l in lines if l and not RE_SIGLUM.match(l)]
+        if not lines:
+            continue
+        key = _fold(" ".join(lines))
+        if key in seen:
+            continue
+        seen.add(key)
+        text = "\n".join(lines)
+        tl = lines[:2] if len(lines) > 1 and len(lines[0]) < 22 else lines[:1]
+        title = re.sub(r"\s+", " ", " ".join(tl)).strip(" ,;:–-")
+        title = re.sub(r"^[KL]\s*[-–:]\s*", "", title)
+        if len(title) > 70:
+            title = title[:70].rsplit(" ", 1)[0] + "…"
+        title = title.rstrip(".")
+        notes = [x for x in (source, ", ".join(sig)) if x]
+        sg = {'title': title or "Bez tytułu", 'refren': text if kind == 'psalm' else "",
+              'zwrotki_raw': "" if kind == 'psalm' else text, 'uwagi': " | ".join(notes), 'kategoria': category,
+              'tagi': {'psalm': 'psalm responsoryjny, refren', 'aklamacja': 'aklamacja'}.get(kind, 'refren'),
+              'youtube': '', 'numer': '', 'slajdy': 1, 'numeruj': False, '_slajdy': [list(b)]}
+        out.append(sg)
+    return out
+
+
+def songs_from_file(path, category="", source=""):
+    """Prezentacja → lista pieśni: zwykle jedna, a dla zbioru refrenów psalmów / aklamacji – każdy slajd osobno."""
+    slides = read_slides(path)
+    hint = collection_hint(path, category)
+    if is_collection(slides, hint):
+        return collection_songs(_blocks(slides), category, source, hint=hint)
+    sg = song_from_slides(slides, title_from_filename(path), category, source)
+    # jedna pozycja z pliku „psalm.odp” – tytuł z tekstu zamiast samego „Psalm”
+    if RE_COLL_NAME.match(_fold(sg['title'])):
+        first = (sg['refren'] or sg['zwrotki_raw']).strip().split("\n")
+        first = [RE_COLL_LABEL.sub("", l).strip() for l in first if RE_COLL_LABEL.sub("", l).strip()]
+        if first:
+            sg['title'] = re.sub(r"\s+", " ", " ".join(first[:2])).strip(" ,;:")
+            sg['refren'] = "\n".join(RE_COLL_LABEL.sub("", l) for l in sg['refren'].split("\n") if RE_COLL_LABEL.sub("", l).strip())
+    return [sg]
+
+
 def find_presentations(folder):
     """[(ścieżka, kategoria z nazwy podfolderu)] – podfolder najbliższy plikowi."""
     out = []

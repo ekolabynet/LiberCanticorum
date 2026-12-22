@@ -51,7 +51,7 @@
 
   function transposeToken(tok, k, flat) {
     const m = /^([(\[]*)(.+?)([)\]]*[.,…]*)$/.exec(tok);
-    if (!m || !RE_CHORD.test(m[2])) return tok;
+    if (!m || !RE_CHORD.test(m[2]) || RE_REPEAT.test(m[2])) return tok;
     return m[1] + transposeChord(m[2], k, flat) + m[3];
   }
 
@@ -67,12 +67,38 @@
     }).join('\n');
   }
 
+  // tytuł części: [Kondakion wstępny] – nawias, w którym nie ma samych akordów / powtórzeń
+  function isPartTitle(c) {
+    const toks = String(c || '').replace(/\//g, ' / ').trim().split(/\s+/).filter(Boolean);
+    return toks.length > 0 && !toks.every(t => isChord(t) || RE_REPEAT.test(t) || t === '/' || t === '|');
+  }
+
+  function splitPartTitles(text) {
+    const out = [], re = /\[([^\[\]\n]+)\]/g;
+    let pos = 0, m;
+    text = text || '';
+    while ((m = re.exec(text))) {
+      if (!isPartTitle(m[1])) continue;
+      if (m.index > pos) out.push([false, text.slice(pos, m.index)]);
+      out.push([true, m[1].trim()]);
+      pos = m.index + m[0].length;
+    }
+    if (pos < text.length) out.push([false, text.slice(pos)]);
+    return out;
+  }
+
+  // wiersz zwykłego tekstu → HTML, tytuły części jako <span class="pt"> (mała kursywa nad słowami)
+  function lyricHtml(line) {
+    return splitPartTitles(line).map(([t, c]) => t ? '<span class="pt">' + esc(c) + '</span>' : esc(c)).join('');
+  }
+
   function stripChords(text) {
-    return (text || '').split(/\r?\n/).map(l => l.split(SIDE)[0].replace(/\[[^\]]*\]/g, '').replace(/[ \t]+$/, '')).join('\n');
+    return (text || '').split(/\r?\n/).map(l => l.split(SIDE)[0].replace(/\[([^\]]*)\]/g, (a, c) => isPartTitle(c) ? a : '')
+      .replace(/[ \t]+$/, '')).join('\n');
   }
 
   function hasChords(text) {
-    return /\[[A-Ha-h][^\]]*\]/.test(text || '') || (text || '').includes(SIDE);
+    return (text || '').includes(SIDE) || [...(text || '').matchAll(/\[([^\[\]\n]+)\]/g)].some(m => !isPartTitle(m[1]));
   }
 
   const GLUED = /[A-Ha-h](?:is|es|s(?!us)|#|b(?![a-z]))?(?:m(?!aj)|moll)?(?:maj7|maj|dim|aug|sus[24]?|add9|7\+|[2-9]|11|13|\+)*/y;
@@ -93,7 +119,8 @@
 
   // pierwszy akord pieśni – do wyświetlenia tonacji
   function firstChord(text) {
-    const m = /\[([^\]\s]+)/.exec(text || '');
+    const m = [...(text || '').matchAll(/\[([^\]]+)\]/g)].map(x => /^\S+/.exec(x[1]) && !isPartTitle(x[1]) ? [0, x[1].split(/\s+/)[0]] : null)
+      .find(Boolean);
     if (m && RE_CHORD.test(m[1].replace(/^[(\[]+|[)\].,…]+$/g, ''))) return m[1].replace(/^[(\[]+|[)\].,…]+$/g, '');
     const i = (text || '').indexOf(SIDE);
     if (i >= 0) {
@@ -118,8 +145,14 @@
     const rows = [];
     for (const line of (text || '').split(/\r?\n/)) {
       const i = line.indexOf(SIDE);
-      const body = i < 0 ? line : line.slice(0, i);
+      let body = i < 0 ? line : line.slice(0, i);
       const side = i < 0 ? '' : line.slice(i + 1).trim();
+      const pts = splitPartTitles(body);
+      if (pts.some(p => p[0])) {
+        rows.push('<div class="pt">' + esc(pts.filter(p => p[0]).map(p => p[1]).join(' · ')) + '</div>');
+        body = pts.filter(p => !p[0]).map(p => p[1]).join('').replace(/^\s+/, '');
+        if (!body.trim() && !side) continue;
+      }
       if (!body.trim() && !side) { rows.push('<div class="ln gap-line"></div>'); continue; }
       const parts = body.split(/(\[[^\]]*\])/);
       let inner;
@@ -149,7 +182,7 @@
   }
 
   const api = { SIDE, isChord, transposeChord, transposeToken, transposeText, stripChords, hasChords, splitGlued,
-    firstChord, chordproHtml, esc };
+    firstChord, chordproHtml, esc, isPartTitle, splitPartTitles, lyricHtml };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Chords = api;
 })(typeof self !== 'undefined' ? self : this);

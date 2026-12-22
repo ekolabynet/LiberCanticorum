@@ -1,10 +1,10 @@
 <p align="center"><img src="program/ikony/liber_canticorum_128.png" width="128" alt="Liber Canticorum"></p>
 
-# Liber Canticorum 0.35.0
+# Liber Canticorum 0.64.5
 *Wolny śpiewnik liturgiczny dla muzyków, chórów i wspólnot Kościoła*  
 *A free liturgical songbook for musicians, choirs and Church communities*
 
-🌐 **Polski** · [English](README.en.md) · [Français](README.fr.md) · [Español](README.es.md)
+🌐 **Polski** · [English](README.en.md) · [Français](README.fr.md) · [Español](README.es.md) · [Kiswahili](README.sw.md)
 
 > **PL** – Wolny program (GNU GPL 3) do przygotowywania i wyświetlania tekstów pieśni na rzutniku, z nutami,
 > odtwarzaczem głosów, edytorem melodii, akordami, zestawem na Mszę i liturgią dnia. Pełny opis po polsku – poniżej.
@@ -64,7 +64,7 @@ Teksty i nuty pieśni się nie zmieniają.
 |---|---|
 | ![Ekran Start po japońsku](program/zrzuty/jezyk_ja.png) | ![Ekran Start po arabsku](program/zrzuty/jezyk_ar.png) |
 
-Angielski, francuski i hiszpański obejmują najważniejsze części programu; pozostałe języki – części najbardziej
+Angielski i **suahili (Kiswahili)** są przetłumaczone w całości (także śpiewnik offline i pilot); francuski i hiszpański obejmują najważniejsze części programu; pozostałe języki – części najbardziej
 widoczne (zakładki, menu, Start, widoki proste, Msza, odtwarzacz, edytor melodii, akordy). **Czego brak w danym
 języku, program pokazuje po angielsku.** Tłumaczenia na nowe języki są robocze – nazwy części Mszy i okresów
 liturgicznych warto dać do sprawdzenia osobie, która mówi tym językiem i zna jej liturgię.
@@ -96,7 +96,73 @@ Adresy stron kafli są w pliku `wsparcie.json` (obok programu) i można je tam z
 
 ## Układ okna: zakładki u dołu
 
-Okno ma u dołu sześć zakładek. Pierwsze pięć jest prostych, dla każdego, szósta to pełny edytor.
+Okno ma zakładki u dołu, domyślnie w kolejności: **Start, Teksty, Slajdy, Nuty, Kalendarz, Zestaw, Próba, Występ,
+(Msza – opcjonalnie), Zaawansowane**. **Kolejność można zmienić**: przeciągnij zakładkę myszą albo kliknij ją prawym
+przyciskiem – „◀ Przesuń w lewo”, „Przesuń w prawo ▶”, „↺ Przywróć domyślną kolejność zakładek”. Program ją zapamiętuje,
+a kafle widoku podstawowego na stronie Start układają się w tej samej kolejności.
+
+- **Kalendarz** – kalendarz i tabela występów (Msze, koncerty, próby): otwórz, edytuj, zaplanuj nowy. Przy każdym występie
+  ikona **✎** (i przycisk „✎ Dane występu”) otwiera wszystkie jego dane: rodzaj, okazję / nazwę (także dla Mszy,
+  np. „Odpust”), datę, godzinę, miejsce, okres i dzień liturgiczny, kto prowadzi i uwagi (zbiórka, strój…).
+  Okazja Mszy trafia do tytułu zestawu i do nagłówka planu występu; 📝 w tabeli – występ ma uwagi (widać je w podpowiedzi).
+  To samo okno otwiera „✎ Dane występu” w **Zestawie** (obok wyboru występu) i **✎** w **Występie**. **Miejsca**
+  wybiera się z listy (zapamiętywanej; w polu miejsca w Zestawie – podpowiedzi), a „✎ Miejsca…” pozwala je dodać,
+  usunąć i przemianować – także we wszystkich zapisanych występach.
+- **Zestaw** – na górze wybór występu, niżej **tabela** pieśni (Nr, Część Mszy, Pieśń, Śpiewnik, Aranżacja, Tonacja,
+  Wykonawca, Uwagi; w nawiasie – tonacja z nut / preferowana aranżacja). **Część Mszy** zmienia się dwuklikiem w kolumnie,
+  w polu „Część Mszy” po prawej albo w menu prawego przycisku – z listy albo wpisując własną (nowa część pojawia się
+  za dotychczasową); „✎ Części Mszy…” – lista części, ich kolejność i nazwy. Wybrany zestaw otwiera się w Slajdach,
+  Tekstach, Próbie i Występie.
+- **📄 PDF** (w Zestawie, Próbie i Występie) – cały zestaw w jednym pliku PDF: plan występu (tabela A4 poziomo),
+  teksty pieśni ze spisem treści i nuty – do wyboru: aranżacja z zestawu / preferowana, 1L (organista), 2L, 4L (schola)
+  albo wszystkie; zakładki PDF prowadzą do pieśni. Z Występu domyślnie plan i nuty według wyboru 1L / 2L / 4L. Plan występu
+  jest zawsze pierwszą stroną; w „Paczce dla zespołu” jest też „00 Plan występu.pdf”, a „wszystkie nuty.pdf” zaczyna się od planu.
+- **🎵 Pierwszy dźwięk S A T B** (w Próbie pod „Odtwórz”, w Występie na górnym pasku) – przycisk każdego głosu z nazwą
+  dźwięku (np. „A Dis4”) gra jego pierwszy dźwięk, „SATB” – po kolei od basu, potem razem. W Próbie: od początku albo od
+  miejsca, w którym zatrzymano nuty, z bieżącą transpozycją; w Występie – z ostatnią transpozycją z Próby. Głosy
+  rozpoznawane po nazwach (Sopran, Alt, Tenor, Bas…), a gdy nazwy nic nie mówią – po wysokości. Brzmienie: domyślnie **fortepian**
+  z SoundFontu (bez pliku SoundFont – wbudowany fortepian); prawy przycisk na przyciskach – inne brzmienie (organy, chór…)
+  i wybór pliku SoundFont.
+- **Tylko wybrana aranżacja** – w „Paczce dla zespołu” (nuty PDF, oryginalne pliki i paczka .lcpak) i w eksporcie PDF
+  trafiają nuty tylko wybranej aranżacji (z zestawu, inaczej preferowanej, inaczej pierwszej): jej PDF, MuseScore, MIDI.
+  Nagrania spoza aranżacji zostają. W paczce .lcpak ta aranżacja jest od razu preferowana.
+- **Plan występu** (dawniej „Plan dla muzyków”) – mniejsze pismo, żeby zmieścić więcej na stronie; **duże litery na życzenie**:
+  w eksporcie PDF i w paczce dla zespołu opcja „Plan występu dużą czcionką”, w planie w przeglądarce przyciski A− / A+.
+  **Wygląd planu w PDF** (w oknie „📄 PDF”, używany też w paczce dla zespołu): *Lista* – elegancka, pionowo, bez wąskich
+  kolumn (domyślnie; najlepsza przy dużych literach), *Tabela w kolorze okresu liturgicznego*, *Tabela klasyczna*
+  (szeryfowa, cienkie linie), *Tabela kompaktowa* (drobne pismo). Nagłówek: Msza / data słownie / godzina / miejsce
+  i okres liturgiczny; puste kolumny są pomijane, nagłówek tabeli powtarza się na kolejnych stronach.
+- **Nagrania głosów do nauki** („Eksport materiałów do nauki pieśni” i „Więcej opcji”): *Nazwy głosów* – nadane
+  w zakładce Próba (domyślnie; np. „Bas solo Iwo”) albo z pliku MIDI / MuseScore. *Gdy pieśń nie ma głosu* – nagraj
+  zastępstwo (tenor → bas, bas → tenor, alt i sopran → melodia; plik np. „Tenor (w zamian Bas)”) albo pomiń.
+  Przycisk **🔍 Głosy w pieśniach…** pokazuje tabelę: które pieśni mają które głosy (✔), gdzie ich nie ma i co
+  będzie w zamian (↪), a gdzie nagrania nie będzie (–); pieśni jednogłosowe – „melodia (unisono)”. Ten sam opis trafia
+  do folderu jako „00 Głosy w nagraniach.txt”. Głosy bez nazw program rozpoznaje po wysokości.
+- **Poprawka w 0.59.1:** gdy tempo w pliku MIDI było ustawione na samym początku (np. refren „O Piękna Pani
+  z Tepeyac” – ćwierćnuta = 160), kursor w nutach i metronom w Próbie liczyły pierwszy fragment w domyślnym
+  tempie 120 – kreska szła za wolno aż do pierwszej zmiany tempa (tu: do zwrotki).
+- **✏️ Szkic na nutach** (Nuty, Próba – także w widoku z kursorem; w Występie szkic jest widoczny): ołówek,
+  zakreślacz, uwaga w ramce nad nutą lub pięciolinią, słowa, akord, znacznik tempa (rit., a tempo, ♩ = 80…),
+  ↑ / ↓ (nuta wyżej / niżej), − / + (mniej / więcej), akcent, staccato, tenuto, oddech, fermata, dynamika
+  (p … ff), crescendo i decrescendo („widełki” – przeciągnij), legato (łuk – przeciągnij); gumka, cofnij,
+  4 kolory, „pokaż szkice”. Szkic zapisuje się przy pliku nut pieśni (wszystkie strony), działa przy każdym
+  powiększeniu i jedzie razem z pieśnią w paczce .lcpak. Gdy narzędzie szkicu jest wybrane, kliknięcie w nuty
+  rysuje zamiast przewijać odtwarzanie.
+  **➜ Do nut…** (na pasku szkicu) wpisuje znaki ze szkicu do nut MuseScore / MusicXML, z potwierdzeniem: program
+  pokazuje listę („akcent – takt 5, miara 2 – Sopran / Alt”), każdą pozycję można odznaczyć, przenieść na inną
+  pięciolinię albo przesunąć o nutę. Do nut trafiają: akcent, staccato, tenuto, fermata, oddech, dynamika,
+  tempo (♩ = 80 – też w odtwarzaniu), teksty i uwagi, akordy, crescendo / decrescendo i łuki legato. Powstaje nowy
+  plik „… (ze szkicu).mscz” obok oryginału (oryginał bez zmian) i otwiera się w MuseScore do sprawdzenia;
+  rysunki odręczne zostają w szkicu nowych nut. Potrzebny MuseScore (odczytuje układ stron).
+  Dla melodii z **wbudowanego edytora** znaki trafiają do niej samej (nowa melodia „… (ze szkicu)”, otwiera się
+  w edytorze melodii). Edytor melodii ma teraz też przycisk **𝄐 Znaki…**: akcent, staccato, tenuto, fermata,
+  oddech, dynamika, crescendo / decrescendo i łuk (od pierwszej do ostatniej zaznaczonej nuty), zmiana tempa, tekst –
+  widoczne w edytorze, w MusicXML i w MuseScore.
+  **Szkic w PDF:** w eksporcie „📄 PDF” i w paczce dla zespołu opcja „Nuty ze szkicami” – szkic dorysowany na nutach.
+- **Poprawka w 0.60.2:** okno nie jest już szersze niż ekran (np. przy skalowaniu 125 % w KDE): długie paski
+  przycisków (Zestaw, Msza, Kalendarz, Występ, Nuty) zawijają się do drugiego wiersza, długie tytuły i stopka
+  z licencją są przycinane, zamiast poszerzać okno.
+- **Występ** (dawniej Combo) – nuty albo tekst z akordami na całym ekranie i podgląd slajdów; domyślne nuty 1L (organista), 2L albo 4L (schola); tylko granie – bez przycisków edycji i szukania nut.
 
 - **Start** – kafle najważniejszych funkcji: Teksty pieśni, Slajdy i pokaz, Nuty, Zestaw na Mszę, **Edytor melodii**, **Liturgia z dnia** (czytania i propozycje pieśni na dziś), **Porządki w bazie** (duplikaty, menedżer kategorii, cofanie zmian),
   Importuj śpiewnik lub plik, Akordy, Pilot w telefonie, Zaawansowane. Na górze liczba pieśni w bazie.
@@ -106,6 +172,9 @@ Okno ma u dołu sześć zakładek. Pierwsze pięć jest prostych, dla każdego, 
   także „Pokaż całego zestawu”.
 - **Nuty** – nuty pieśni do przewijania i powiększania (− / +), „Posłuchaj”, „Otwórz w MuseScore”,
   **„Edytor melodii”**; gdy nut brak: „Szukaj nut w MuseScore”, „Rozpoznaj nuty ze skanu”, „Wpisz melodię”.
+- **Próba** – nuty z kursorem i duży odtwarzacz głosów: mikser z ustawieniami (melodia, mój głos na tle harmonii,
+  minus jeden…), tempo, transpozycja, chór „aa”, metronom, fragment A–B; mikrofon: widmo barwy i intonacja na żywo,
+  nagranie fragmentu z oceną intonacji.
 - **Msza** – prosty zestaw na Mszę dużym pismem: dzień, części Mszy z pieśniami; przy każdej pieśni „↺” (zmień
   na inną) i „✕” (usuń), zaraz za nimi „＋ Dodaj” (z wyszukiwaniem i podpowiedziami ★ dla danej części);
   „✎ Części Mszy…” – własne części i ich kolejność, „📖 Liturgia dnia i propozycje”, „▶ Pokaż cały zestaw”, „📦 Materiały”,
@@ -120,6 +189,160 @@ Wygląd: jasny pergamin bez ozdobników, w prawym dolnym rogu inicjał „C” z
 (Ustawienia → „Wygląd: jasny pergamin” – można wyłączyć).
 
 ## Krok po kroku: nowe funkcje
+
+**Od 0.64.5 – dwie linie wydań: stabilna i rozwojowa.** Druga liczba numeru wersji mówi, którą linię Pan ma:
+- **parzysta – wersja stabilna** (0.64.x, potem 0.66.x…): tylko poprawki błędów, do używania na Mszy i koncercie;
+- **nieparzysta – wersja rozwojowa** (0.65.x, 0.67.x…): nowe funkcje do wypróbowania, mogą mieć błędy.
+Linię widać w stopce okna i w **Pomoc → O programie**; wersja rozwojowa ma ją też w tytule okna. Funkcje z wersji
+rozwojowej przechodzą do następnej stabilnej (np. 0.65 → 0.66), gdy sprawdzą się w prawdziwym użyciu – co najmniej
+na jednej Mszy lub koncercie bez kłopotów w dzienniku diagnostyki. W repozytorium: gałąź `stable` – wersja stabilna,
+gałąź `main` – rozwojowa; na GitHubie wersje rozwojowe są oznaczone jako *Pre-release*.
+
+**Poprawka w 0.64.4 – pilot nie gubi telefonu.** Po **Wyłącz pilota** i ponownym włączeniu (w tym samym uruchomieniu
+programu) PIN zostaje ten sam, więc telefon łączy się sam, bez skanowania kodu – nowy PIN daje tylko przycisk **Nowy PIN**.
+Wyłączenie pilota nie zatrzymuje już okna na pół sekundy. Gdy telefon traci kontakt z komputerem, na dole ekranu widać
+czerwony pasek „Brak połączenia z komputerem – ponawiam…”; znika sam, gdy połączenie wróci (także po wybudzeniu ekranu).
+Diagnostyka zawieszeń zapisuje teraz też zdarzenia telefonu: połączenie, przerwę dłuższą niż 5 s, powrót, zły PIN
+(stary kod QR), zerwane połączenie i błędy strony – po takim zapisie widać, czy winny był telefon, Wi-Fi czy program.
+
+**Zmiana w 0.64.3 – telefon: poprzedni i następny slajd, wybór pieśni dotknięciem.** W zakładce **Pokaz** pod
+bieżącym slajdem widać obok siebie slajd **poprzedni** i **następny**; dotknięcie miniatury pokazuje go na rzutniku.
+Przyciski ◀ ▶ i ⏮ ⏭ są pod miniaturami. W zakładce **Zestaw** dotknięcie ramki pieśni przełącza rzutnik na tę pieśń
+(w widoku „Nuty na telefon”, bez sterowania – otwiera jej nuty).
+
+**Poprawka w 0.64.2 – płynny pokaz; przejście do następnej pieśni z telefonu.** Według zapisu diagnostyki pokaz
+stawał z trzech powodów i wszystkie są usunięte:
+- **poświata** wokół ciemnego tekstu na jasnym tle (dziewięciokrotne rysowanie tekstu, do 0,3 s na slajd) – usunięta;
+  zostaje zwykły cień, jeśli jest włączony;
+- **rysowanie slajdu dopiero po naciśnięciu ▶** – teraz program w przerwach rysuje zawczasu slajd następny,
+  poprzedni i kolejny, więc zmiana na rzutniku trwa kilka milisekund;
+- **widok Nuty + tekst w tle** wczytywał strony nut przy każdej zmianie slajdu – teraz odświeża się tylko wtedy,
+  gdy jest widoczny, i dopiero po zmianie pieśni.
+Dane dla telefonu (nuty, załączniki, notatki zestawu) są przygotowywane raz na pieśń i raz na zestaw – do zmiany utworu.
+Na telefonie w zakładce **Pokaz** są nowe przyciski **⏮ Poprzednia pieśń** i **⏭ Następna pieśń** – nie trzeba
+przewijać pieśni do końca. W pilocie zestawu działają także przed startem: uruchamiają pokaz zestawu.
+
+**Poprawka w 0.64.1 – pokaz nie staje przez pilota; diagnostyka zawieszeń.** Gdy pilot był włączony, program
+rysował miniatury wszystkich slajdów dla telefonu jednym ciągiem w wątku okna (przy dużym zestawie – do kilku
+sekund) i robił to także w trakcie pokazu, np. po zapisaniu pieśni albo po konwersji MuseScore. Teraz w trakcie
+pokazu miniatur nie przerysowuje, a nowe rysuje po kilka (do 20 ms naraz), między zmianami slajdów.
+Nowe polecenie **Pomoc → 🩺 Diagnostyka zawieszeń**: zapisuje do pliku (w folderze bazy) każde zawieszenie okna
+dłuższe niż 0,25 s razem z miejscem w kodzie, w którym program stoi, wolne funkcje (od 40 ms), błędy i ostrzeżenia
+oraz podsumowanie czasów. Działa też po ponownym uruchomieniu, aż do wyłączenia; włącza ją również zmienna `LC_DEBUG=1`.
+Plik nie zawiera tekstów pieśni i nigdzie nie jest wysyłany.
+
+**Nowość w 0.64.0 – pilot zestawu i osobne nuty na telefon.** W widoku **Zestaw** są dwa nowe przyciski:
+- **📱 Pilot zestawu** – kod QR dla telefonu prowadzącego. Telefon steruje pokazem **tego zestawu** na rzutniku:
+  bieżący i następny slajd, ◀ ▶, czarny ekran, czyste tło, „Start pokazu zestawu”, lista pieśni zestawu
+  (▶ przy pieśni pokazuje ją na rzutniku). Zanim pokaz ruszy, telefon pokazuje już slajdy zestawu; pierwsze ▶ uruchamia
+  pokaz całego zestawu (nigdy pojedynczej pieśni). Bez wyszukiwarki, nut i wysyłania plików – nic się nie pomyli;
+- **🎼 Nuty na telefon** – osobny kod QR dla muzyków: tekst, akordy i nuty pieśni z zestawu, z wyborem pieśni
+  i „⟲ Jak na rzutniku” (idzie za pokazem). Ma **osobny PIN tylko do odczytu** – z tego telefonu nie da się
+  przełączać slajdów ani dodawać plików.
+
+Pełny pilot (menu Pokaz → Pilot w telefonie) działa jak dotąd. „Nowy PIN” zmienia oba PIN-y.
+
+**Poprawka w 0.44.1:** w „Próbie” kursor w nutach idzie za tym, co **naprawdę słychać** (program uwzględnia bufor
+karty dźwiękowej), płynnie, a wyprzedzenie kursora można ustawić – „Kursor w nutach
+przed dźwiękiem” w panelu odtwarzania (także wartości ujemne, np. dla głośników Bluetooth). Pauza wznawia od miejsca,
+które było słychać, a nagranie zgrywa się z podkładem według tych samych pomiarów czasu.
+
+**Nowość w 0.44 – zakładka „Próba”: głosy z nut do ćwiczenia, barwa i intonacja, nagranie.** Nowa zakładka
+(i kafelek „🎤 Próba: głosy z nut”) jak Combo: lista pieśni, nuty (z **kursorem**, który idzie za muzyką – kliknięcie
+nuty przenosi tam odtwarzanie) albo tekst z akordami, a z boku duży **odtwarzacz głosów** z plików MuseScore,
+MusicXML albo MIDI:
+- **mikser** – każdy głos osobno: włącz/wyłącz, głośność, „S” (solo); gotowe ustawienia: *wszystkie głosy*,
+  *melodia*, *mój głos na tle harmonii*, *harmonia bez mojego głosu (minus jeden)*, *tylko mój głos*, *melodia
+  z akordami*, oraz własne (💾 – zapisz pod nazwą, np. „Alty – próba”). Mikser działa w trakcie grania, bez przeliczania;
+- **tempo** (30–200 %, z ♩ = …), **transpozycja** (±12 półtonów), **brzmienie**: nowy wbudowany **czysty chór „aa”
+  i „uu”** (synteza formantowa z vibrato – działa bez SoundFontu; jest też w zwykłym odtwarzaczu głosów i w eksporcie MP3)
+  albo próbki z SoundFontu;
+- **metronom** – metrum z nut albo wybrane (2/4 … 12/8, metra złożone liczone na ćwierćnuty z kropką), akcent na „raz”,
+  głośność, **odliczanie** 1–2 takty przed wejściem;
+- **fragment A–B** w pętli (🔁);
+- **🎤 Mikrofon – barwa i intonacja na żywo:** pod nutami pas z **widmem głosu** (spektrogram): zielone linie to nuta
+  z partytury *mojego głosu* i jej harmoniczne, kropki – wysokość, którą śpiewasz (zielone: czysto, żółte: do 50 centów,
+  czerwone: dalej); duży napis „A4 −12 ct → A4”. Pod spodem widmo chwilowe z **formantami F1/F2** (rozpoznana
+  samogłoska), pasem **formantu śpiewaczego** (2,4–3,6 kHz – „nośność” głosu), opis **barwy** (ciemna / pełna / jasna),
+  **emisji** (H1–H2: oddechowo / swobodnie / z naciskiem – dla głosów niskich i średnich) i **vibrato** (Hz, ± centy).
+  Wysokość: algorytm YIN z poprawką błędów oktawowych; ten sam dźwięk w innej oktawie (np. tenor śpiewa partię
+  sopranu) liczy się jako czysty;
+- **⏺ Nagraj** – nagrywa Twój głos razem z odtwarzaniem (od A do B albo od bieżącego miejsca, z odliczaniem), potem
+  **ocena intonacji**: ile dźwięków w ±25 centach, średnio za wysoko / za nisko, gdzie najwięcej nierówności;
+  **▶ Odsłuchaj** (z podkładem), **💾 Zapisz** – sam głos albo głos z podkładem (WAV) albo „Dodaj do materiałów pieśni”.
+  Nagrania nie wychodzą z komputera.
+
+**Śledzenie gry i słów** w Combo (0.42–0.43) jest teraz **funkcją eksperymentalną**, domyślnie wyłączoną:
+Ustawienia → „🧪 Funkcje eksperymentalne: śledzenie gry i słów w Combo”.
+
+**Nowość w 0.43 – śledzenie także po słowach i rozpoznawanie pieśni.** W widoku Combo, w „🎹 Śledzeniu gry”:
+**„🗣 Słuchaj też słów”** – rozpoznawanie mowy bez internetu (Vosk; za pierwszym razem program za zgodą instaluje moduł
+i pobiera polski model, ok. 50 MB). Słownik jest zawężony do słów bieżącej pieśni, więc śpiew rozpoznaje się dużo lepiej.
+Rozpoznane słowa **poprawiają miejsce w tekście**, gdy liczenie sylab się pomyli (pominięta sylaba, nietypowe wykonanie),
+a przy **repetycji** program **wraca do refrenu**. **„🔎 Rozpoznaj pieśń”** – program słucha i szuka w bazie pieśni po
+śpiewanych słowach (rzadkie słowa i pary słów ważą więcej); pewne trafienie otwiera sam (gdy nie trwa pokaz), pozostałe
+pokazuje na liście. Na bazie 1665 pieśni, z fragmentem z 25 % zgubionych i 20 % przekręconych słów: 8 słów – właściwa
+pieśń pierwsza w 78 %, wśród trzech pierwszych w 94 %; 12 słów – 84 % / 99 %.
+
+**Nowość w 0.42 – śledzenie gry (eksperymentalne), w widoku Combo.** Pomoc dla organisty: program słucha gry albo
+śpiewu przez mikrofon (albo wejście z miksera), wyłapuje uderzenia – nowe akordy i sylaby – i liczy z nich **tempo
+w sylabach na minutę**. Pozycję w tekście przesuwa sylaba po sylabie i **podświetla bieżące słowo**, a **następny slajd
+pokazuje z wyprzedzeniem** (domyślnie 3 sylaby przed końcem tekstu na slajdzie). Pauza między zwrotkami sama wyrównuje
+pozycję, więc błąd nie narasta przez całą pieśń. Domyślnie program tylko **podpowiada** („➡ teraz następny slajd”, czerwona
+ramka wokół podglądu następnego slajdu); po zaznaczeniu „Sam przełączaj slajdy” przełącza sam, a klawisze, pilot
+i gładzik dalej mają pierwszeństwo (ręczna zmiana slajdu ustawia śledzenie od nowa). Gdy mikrofon nie łapie tempa –
+„👆 Stuknij tempo”. Dźwięk jest analizowany na bieżąco w pamięci – nic nie jest nagrywane ani wysyłane. To prototyp:
+najlepiej działa, gdy na każdą sylabę przypada nowy dźwięk melodii; długie interludia organowe w środku pieśni
+trzeba na razie przeprowadzić ręcznie.
+
+**Nowość w 0.41 – widok „Combo”: nuty i slajdy naraz.** Nowa zakładka (i kafelek „🎼 Combo: nuty i slajdy”)
+dla muzyka, który przy komputerze gra i prowadzi rzutnik: na całym ekranie **nuty albo tekst z akordami** (przełącznik
+♪ Nuty / 🎸 Tekst z akordami / Tekst – program sam wybiera nuty, gdy pieśń je ma), a z boku **mały podgląd slajdów**:
+bieżący i następny slajd, miniatury, ◀ ▶, „▶ Pokaż na ekranie”, pokaz zestawu, czarny ekran i samo tło. W czasie pokazu
+podgląd pokazuje to, co jest na rzutniku, a w pokazie zestawu nuty same przechodzą do pieśni z rzutnika (można to
+wyłączyć). Klawisze i gładzik sterują pokazem także z tego widoku.
+
+**Nowość w 0.40 – zakładka „Zestaw”: po prostu ciąg pieśni.** Nowa prosta zakładka (i kafelek „🎶 Zestaw pieśni”
+na stronie Start) pokazuje bieżący zestaw jako zwykłą, ponumerowaną listę dużymi literami – na próbę, koncert,
+nabożeństwo. Dodawanie kilku pieśni naraz (Ctrl/Shift+klik w wyszukiwarce), kolejność przeciąganiem albo ▲ ▼
+(Ctrl+↑/↓), zamiana na inną, uwagi dla muzyków, usuwanie (Delete), dwuklik – slajdy pieśni, „▶ Pokaż cały zestaw”,
+zapis w bazie i wczytywanie zapisanych zestawów. Przycisk **„⚙ Widok zaawansowany”** przełącza na pełny panel zestawu
+ze wszystkimi szczegółami (rodzaj, data, godzina, miejsce, części Mszy, części stałe z jednej mszy). To ten sam zestaw –
+zestaw na Mszę widać tu w kolejności części, z nazwą części przy pieśni.
+
+**Nowość w 0.39 – zbiory refrenów psalmów i aklamacji.** Prezentacja w rodzaju `psalm.pptx` czy `aklamacje.odp`,
+w której na każdym slajdzie jest refren innego psalmu responsoryjnego (albo inna aklamacja), jest teraz importowana
+jako **osobne pozycje** – tytuł z tekstu refrenu, kategoria „Psalm”, etykieta „psalm responsoryjny”, sigla („Ps 106”)
+w uwagach. Dotąd cały zbiór zapisywał się ciurkiem jako jedna pieśń „Psalm”. Zbiór rozpoznawany jest po nazwie pliku
+lub folderu (psalm, psalmy, aklamacje, refreny) i po tym, że slajdy są krótkie i się nie powtarzają – pojedynczy psalm
+z refrenem po każdej zwrotce zostaje jedną pieśnią. Pieśń już zapisaną ciurkiem rozdzielisz w menu **Pieśń → ✂ Rozdziel
+na kilka pieśni…** (w oknie rozdzielania jest też przycisk „Każdy fragment osobno”).
+
+**Nowość w 0.38 – Kiswahili jako język priorytetowy.** Cały interfejs jest przetłumaczony na suahili (dla
+muzyków z Tanzanii i Kenii): menu, okna, komunikaty, a także **śpiewnik offline** i **pilot w telefonie** (z widokiem
+muzyka) – te dwa działają teraz w języku interfejsu programu (dotąd tylko po polsku). Kiswahili jest na liście języków
+zaraz po angielskim; komputer z systemem po suahili uruchamia program od razu w tym języku. Etykiety „Refren”,
+„Zwrotka” w eksportach (DOCX, dla niewidomych) też są w języku interfejsu. Opis po suahili: [README.sw.md](README.sw.md).
+
+**Nowość w 0.37 – paczka pieśni dla innej instancji Liber Canticorum.** Plik → „📦 Eksport pieśni do paczki…”
+(albo prawy klik / przycisk „📦 Paczka…” przy zaznaczonych pieśniach) zapisuje wybrane pieśni do jednego pliku
+`.lcpak` ze **wszystkimi materiałami**: tekst, akordy, ustawienia slajdów (także własne tło), inne wersje tekstu,
+nuty (PDF, MuseScore, MusicXML) z gotowymi podglądami, nagrania i pozostałe załączniki. Na drugim komputerze:
+Plik → „📦 Import paczki pieśni…” albo przeciągnij plik na okno programu. Przed importem pokazuje się przegląd:
+pieśni, których nie ma w bazie, są dodawane jako nowe, a te, które już są, domyślnie **dołączane** – inny tekst trafia
+do nich jako wersja, brakujące nuty i nagrania są dopisywane, nic nie zostaje nadpisane. Przed importem program robi
+kopię bazy (Plik → Cofnij ostatnie zmiany w bazie). Import jest bezpieczny: paczka nie jest rozpakowywana na dysk,
+każdy plik jest sprawdzany sumą kontrolną, a pliki programów i skryptów (np. .exe) są pomijane.
+
+**Nowość w 0.36 – tytuły części nad słowami.** W tekście pieśni wpisz tytuł części w nawiasie kwadratowym przy słowie,
+od którego część się zaczyna, np. `[Kondakion wstępny] O, Waleczna Hetmanko…` albo `[Ikos 1 – wszyscy]` w osobnym
+wierszu. Na slajdzie (i w PPTX) tytuł stoi **małą kursywą nad słowami**, a każdy tytuł zaczyna nowy akapit. Przełącznik
+w ustawieniach slajdów: „Tytuły części [w nawiasie] małą czcionką nad słowami” – po wyłączeniu tytuły znikają ze slajdów,
+tekst w bazie zostaje bez zmian. Tytuły widać też w podglądzie, w śpiewniku PDF, w śpiewniku offline i w pilocie
+(także w widoku akordów: nawias z samymi akordami, np. `[G]` czy `[a7/G]`, to dalej akord; każdy inny – tytuł części).
+**Import słów z nut** (MuseScore .mscz/.mscx, MusicXML) bierze tytuły z **tekstu pięciolinii** i tekstu systemowego
+(np. „Kondakion wstępny”, „refren – wszyscy”) – wskazówki wykonawcze jak „rit.” czy „cresc.” pomija. Partie solowe
+i chóralne zapisane na różnych pięcioliniach składają się w jeden tekst, a każda część trafia na osobny slajd.
 
 **Nowość w 0.35 – widok łączony: slajdy na rzutniku, tekst / akordy / nuty na tablecie.** W pilocie (Pokaz → 📱 Pilot)
 jest zakładka **🎼 Muzyk**, a w oknie pilota osobny kod QR „🎼 Muzyk”. Tablet pokazuje bieżącą pieśń z rzutnika:
@@ -197,9 +420,9 @@ z Guadalupe i ją wesprzeć (przycisk „🔎 Znajdź najbliższą parafię…�
 
 **Uwagi do pieśni w zestawie (nowość w 0.23).** W zakładce **Msza** przy każdej pieśni jest **📝** – wykonawca
 (np. schola, organista, kantor; program pamięta wpisanych), tonacja, uwagi (np. „zwrotki 1, 3, 5”) i **na co zwrócić
-uwagę**. Uwagi widać pod tytułem pieśni, zapisują się z zestawem. „📋 Plan dla muzyków” otwiera tabelę do druku
+uwagę**. Uwagi widać pod tytułem pieśni, zapisują się z zestawem. „📋 Plan występu” otwiera tabelę do druku
 (część, pieśń, źródło, tonacja, wykonawca, uwagi); plan trafia też do folderu „📦 Materiały”. W „Zaawansowanych” –
-przyciski „📝 Uwagi…” (dla zaznaczonej pieśni) i „📋 Plan dla muzyków”.
+przyciski „📝 Uwagi…” (dla zaznaczonej pieśni) i „📋 Plan występu”.
 
 **Źródło pieśni (nowość w 0.23).** Każda pieśń ma pole **Źródło** – śpiewnik albo zbiór (np. Siedlecki, Niezbędnik
 Katolika, Niepojęta Trójco). Przy imporcie ze strony program wpisuje je sam (z adresu), istniejące pieśni z importu
@@ -320,7 +543,7 @@ Pole **„Słowa na dole”** włącza i wyłącza duże słowa bieżącej frazy
 Po rozpakowaniu w folderze są tylko programy do uruchamiania i ten folder `program`:
 
 ```
-LiberCanticorum_0.35.0/
+LiberCanticorum_0.64.5/
 ├── Liber Canticorum.bat       ← Windows (po 1. starcie obok pojawi się skrót z ikoną)
 ├── Liber Canticorum.desktop   ← Linux (ikona pojawi się po 1. starcie)
 ├── Liber Canticorum.command   ← macOS
@@ -400,6 +623,8 @@ python3 -m venv .venv
 | `modul_youtube.py` | wyszukiwanie i odtwarzanie nagrań z YouTube |
 | `modul_pilot.py` | pilot w telefonie lub tablecie przez Wi-Fi |
 | `modul_html.py` | śpiewnik offline w jednym pliku HTML (telefon, tablet) |
+| `modul_sledzenie.py` | śledzenie gry / śpiewu z mikrofonu (tempo, pozycja w tekście, slajd z wyprzedzeniem) |
+| `modul_paczka.py` | paczka pieśni `.lcpak` – przeniesienie pieśni ze wszystkimi materiałami do innej instancji programu |
 | `ikony.py`, `ikony/` | ikony Font Awesome Free (SVG), barwione kolorem motywu |
 | `generuj_tla.py` | generator teł; pozwala odtworzyć lub zmienić obrazy w `tla/` |
 | `tla/` | 16 teł (11 ciemnych, 5 jasnych) w wersjach 16:9 i 4:3, `tla.json` z zalecanymi kolorami i marginesami |
@@ -726,6 +951,9 @@ Nic nie trzeba instalować, działa też na iPhonie i iPadzie. Pilot ma zakładk
   oraz **„Dodaj z telefonu”**: zdjęcie nut, PDF albo MIDI trafia od razu do pieśni w bazie,
 - **Zestaw:** pieśni zestawu i pokaz całości,
 - **⇩ Offline:** pobranie śpiewnika offline na telefon albo tablet (cały albo sam zestaw, z nutami lub bez).
+
+**Pilot zestawu i nuty na telefon** (widok Zestaw → „📱 Pilot zestawu” / „🎼 Nuty na telefon”): uproszczony pilot
+tylko do pokazu bieżącego zestawu oraz osobna strona z tekstem, akordami i nutami dla muzyków – z PIN-em tylko do odczytu.
 
 Dostęp chroni 6-cyfrowy PIN zawarty w kodzie QR. Pilot działa tylko wtedy, gdy go włączysz.
 Na Windowsie zezwól zaporze na dostęp w sieci prywatnej.

@@ -1,9 +1,11 @@
 <p align="center"><img src="program/ikony/liber_canticorum_128.png" width="128" alt="Liber Canticorum"></p>
 
-# Liber Canticorum 0.35.0
+# Liber Canticorum 0.64.5
+
+> **Release lines:** an even second number (0.64, 0.66…) is the **stable** line – bug fixes only; an odd one (0.65, 0.67…) is the **development** line with new features to try.
 *A free liturgical songbook for musicians, choirs and Church communities*
 
-🌐 [Polski](README.md) · **English** · [Français](README.fr.md) · [Español](README.es.md)
+🌐 [Polski](README.md) · **English** · [Français](README.fr.md) · [Español](README.es.md) · [Kiswahili](README.sw.md)
 
 > **Available in 26 languages.** The program interface can be switched (🌐 on the Home screen) to: Polski · English ·
 > Français · Español · Deutsch · Italiano · Português · Українська · Čeština · Slovenčina · Hrvatski · Magyar ·
@@ -44,7 +46,7 @@ Lithuanian, Filipino (Tagalog), Slovak,
 Hungarian, Romanian, Korean, Malayalam and **Latin** (for lovers of tradition – without the guitar tile :-) ). Use the **🌐** button on the Home screen or **Settings → Language** (applies after
 restart; the default is the system language). Song lyrics and scores are never translated.
 
-Polish, English, French and Spanish cover the main parts of the program; the other languages cover the most visible
+English and **Swahili (Kiswahili)** are complete (including the offline songbook and the phone remote); French and Spanish cover the main parts of the program; the other languages cover the most visible
 parts (tabs, menus, Home, simple views, Mass, player, melody editor, chords). Anything not yet translated is shown
 in English. **Translations welcome:** the files `program/i18n/<code>.json` hold pairs “Polish text” → “translation”;
 an empty `""` means “not yet translated”. `python3 program/i18n/wyciagnij_teksty.py xx` creates a new language file.
@@ -61,7 +63,7 @@ Please have the liturgical terms (parts of the Mass, liturgical seasons) checked
 - **Mass** – a simple Mass set in large print: the day, the parts of the Mass with songs. Next to each song:
   **📝** notes, **↺** replace, **✕** remove, and **＋ Add**. Next to each part name: **✎** rename, **🗑** remove,
   **✚** insert a new part; “✚ Add Mass part” below the list. Buttons: liturgy of the day and suggestions,
-  project the set, materials, **📋 plan for musicians**, save, new set, Mass parts, advanced.
+  project the set, materials, **📋 performance plan**, save, new set, Mass parts, advanced.
 - **Advanced** – the full editor: menus, song list, slide design, chords, attachments, text versions, the full Mass
   set, export, settings.
 
@@ -69,6 +71,58 @@ The song lists can be filtered by **category**, **source (songbook)** and search
 (Shift/Ctrl+click) lets you merge them, set a category, tags or source for all of them at once.
 
 ## New features step by step
+
+**Fix in 0.44.1:** in Rehearsal the score cursor follows what is actually heard (the sound card buffer is taken into
+account), moves smoothly, and its lead can be adjusted (“Score
+cursor ahead of the sound”, negative values for Bluetooth speakers).
+
+**New in 0.44 – the “Rehearsal” tab: voices from the score, tone colour and intonation, recording.** A new tab
+(and a “🎤 Rehearsal: voices from the score” tile) laid out like Combo – song list, the score (with a **cursor** that
+follows the music; click a note to jump there) or lyrics with chords – plus a large **voice player** for MuseScore,
+MusicXML or MIDI files: a **mixer** (on/off, volume, solo per voice; presets *all voices*, *melody*, *my voice over the
+harmony*, *harmony without my voice (minus one)*, *my voice only*, *melody with chords*, and your own named presets),
+**tempo**, **transposition**, a new built-in **clean “aah”/“ooh” choir** (no SoundFont needed), a **metronome** with
+the metre from the score or chosen, accent and count-in, and an **A–B loop**. **🎤 Microphone** shows a live **voice
+spectrum** under the score: the target note of *my voice* and its harmonics as green lines, your pitch as dots
+(green / yellow / red by cents), formants F1/F2 with the detected vowel, the singer's formant band, tone (dark / full /
+bright), phonation (H1–H2) and vibrato. **⏺ Record** sings along with playback and then reports **intonation** (share
+of notes within ±25 cents, average deviation, the weakest spot); save the voice alone or with backing (WAV) or add it
+to the song's materials. Recordings never leave the computer. Following playing and words in Combo is now an
+**experimental feature**, off by default (Settings → “🧪 Experimental features”).
+
+**New in 0.43 – following by words, and song recognition.** “🗣 Listen to words too” (offline speech recognition, Vosk)
+corrects the position when syllable counting slips and goes back to the refrain on repeats; “🔎 Recognise the song”
+finds the song in the database from the sung words.
+
+**New in 0.42 – playing tracker (experimental) in the Combo view.** The program listens to the organ or singing,
+measures the tempo in syllables per minute, highlights the current word and shows the next slide ahead of time (or just
+prompts). Nothing is recorded.
+
+**New in 0.41 – the “Combo” view: scores and slides together.** Scores or lyrics with chords fill the screen, with a
+small slide preview (current and next slide, thumbnails, show controls) beside them; during a show the preview and the
+scores follow the projector.
+
+**New in 0.40 – the “Set” tab: just a sequence of songs.** A simple tab (and a “🎶 Song set” tile on the Start page)
+shows the current set as a plain numbered list – add several songs at once, reorder by dragging or ▲ ▼, notes, show the
+whole set, save and load. “⚙ Advanced view” switches to the full set panel with all the details.
+
+**New in 0.39 – collections of psalm refrains and acclamations.** A presentation such as `psalm.pptx`, with the
+refrain of a different responsorial psalm on each slide, is now imported as separate items (title from the refrain).
+A song already saved as one block can be split with Song → “✂ Split into several songs…”.
+
+**New in 0.38 – Kiswahili as a priority language.** The whole interface is translated into Swahili, including the
+offline songbook and the phone remote (with the musician view) – both now follow the program's interface language.
+Description in Swahili: [README.sw.md](README.sw.md).
+
+**New in 0.37 – song packages for another Liber Canticorum installation.** File → “📦 Export songs to a package…”
+saves the selected songs to one `.lcpak` file with all their materials (lyrics, chords, slide settings, text versions,
+scores with ready previews, recordings, attachments). On the other computer: File → “📦 Import a song package…” or drag
+the file onto the window. A review comes first; songs already in the database are merged (nothing is overwritten).
+
+**New in 0.36 – part titles above the words.** Type a part title in square brackets at the word where the part begins,
+e.g. `[Introductory Kontakion] O, Champion…`. Slides (and PPTX) show it in small italics above the words; a slide setting
+turns it off. Lyrics import from MuseScore / MusicXML takes the titles from staff text and system text, and joins solo and
+choir parts written on different staves.
 
 **New in 0.35 – combined view: slides on the projector, lyrics / chords / scores on the tablet.** The phone remote has a
 **🎼 Musician** tab (and its own QR code). The tablet follows the projector: lyrics with the projected verse highlighted,
@@ -158,7 +212,7 @@ default (“⚙ More settings” for the rest), save as MP3 / OGG / FLAC / WAV.
 
 ## Installation
 
-Unpack `LiberCanticorum_0.35.0.zip` and run:
+Unpack `LiberCanticorum_0.64.5.zip` and run:
 - Windows: `Liber Canticorum.bat` (Python from python.org with “Add python.exe to PATH” is required),
 - Linux: `Liber Canticorum.desktop` or `program/start.sh` (Debian/Ubuntu may need `sudo apt install python3-venv libportaudio2`),
 - macOS: `Liber Canticorum.command`.

@@ -1,9 +1,9 @@
 <p align="center"><img src="program/ikony/liber_canticorum_128.png" width="128" alt="Liber Canticorum"></p>
 
-# Liber Canticorum 0.35.0
+# Liber Canticorum 0.64.5
 *Un cancionero litúrgico libre para músicos, coros y comunidades de la Iglesia*
 
-🌐 [Polski](README.md) · [English](README.en.md) · [Français](README.fr.md) · **Español**
+🌐 [Polski](README.md) · [English](README.en.md) · [Français](README.fr.md) · **Español** · [Kiswahili](README.sw.md)
 
 *Liber canticorum* significa en latín «libro de cantos». *Liber* es «libro» y a la vez recuerda a *libre*, como el
 software libre. El icono es la inicial roja **C** de la primera página
@@ -63,6 +63,21 @@ Las listas se filtran por **categoría**, **fuente (cancionero)** y búsqueda. C
 (Mayús/Ctrl+clic) se pueden fusionar o asignarles a la vez categoría, etiquetas o fuente.
 
 ## Novedades paso a paso
+
+**Novedad en 0.38 – el suajili, idioma prioritario.** Toda la interfaz está traducida al suajili, incluidos el
+cancionero sin conexión y el mando en el teléfono, que ahora siguen el idioma de la interfaz. Descripción en suajili:
+[README.sw.md](README.sw.md).
+
+**Novedad en 0.37 – paquete de cantos para otra instalación de Liber Canticorum.** Archivo → «📦 Exportar cantos a
+un paquete…» guarda los cantos elegidos en un solo archivo `.lcpak` con todos sus materiales (letra, acordes, ajustes de
+diapositivas, versiones del texto, partituras con vistas previas, grabaciones, adjuntos). En el otro ordenador:
+Archivo → «📦 Importar un paquete de cantos…» o arrastra el archivo a la ventana. Los cantos que ya existen se unen, nada
+se sobrescribe.
+
+**Novedad en 0.36 – títulos de las partes sobre la letra.** Escribe el título de una parte entre corchetes junto a la
+palabra donde empieza, p. ej. `[Kondakion inicial] Oh, Victoriosa…`. Las diapositivas (y el PPTX) lo muestran en cursiva
+pequeña sobre la letra; un ajuste permite ocultarlo. La importación desde MuseScore / MusicXML toma los títulos del texto
+de pentagrama y de sistema, y une las partes de solista y coro escritas en pentagramas distintos.
 
 **Novedad en 0.31 – importar cantos desde presentaciones PowerPoint e Impress** (.pptx, .odp, .ppt con
 LibreOffice): una presentación = un canto, una diapositiva = una estrofa, la diapositiva repetida = el estribillo;
@@ -127,7 +142,7 @@ melodía, pantalla completa por defecto («⚙ Más ajustes»), guardar como MP3
 
 ## Instalación
 
-Descomprime `LiberCanticorum_0.35.0.zip` y ejecuta:
+Descomprime `LiberCanticorum_0.64.5.zip` y ejecuta:
 - Windows: `Liber Canticorum.bat` (Python de python.org con «Add python.exe to PATH»),
 - Linux: `Liber Canticorum.desktop` o `program/start.sh` (Debian/Ubuntu: `sudo apt install python3-venv libportaudio2`),
 - macOS: `Liber Canticorum.command`.

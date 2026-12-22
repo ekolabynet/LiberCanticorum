@@ -26,12 +26,16 @@ RTL = {'ar', 'he', 'fa', 'ur'}                       # języki pisane od prawej 
 ALIASES = {'no': 'nb', 'nn': 'nb', 'fil': 'tl'}       # kody systemowe → pliki tłumaczeń
 
 LANG = 'pl'
+_RAW = {}                          # cały katalog (także wzorce z {n}) – dla tr_template
 _EXACT = {}
 _PATTERNS = []                     # (regex, szablon tłumaczenia)
 
 
+PRIORITY = ['en', 'sw']             # języki z pełnym tłumaczeniem – na górze menu (Kiswahili: muzycy z Tanzanii i Kenii)
+
+
 def available():
-    """[(kod, nazwa)] – polski i języki z plikami w i18n/."""
+    """[(kod, nazwa)] – polski, potem języki z pełnym tłumaczeniem, potem pozostałe z plikami w i18n/."""
     out = [('pl', NAMES['pl'])]
     try:
         for f in sorted(os.listdir(DIR)):
@@ -40,7 +44,7 @@ def available():
                 out.append((m.group(1), NAMES.get(m.group(1), m.group(1))))
     except OSError:
         pass
-    return out
+    return out[:1] + sorted(out[1:], key=lambda c: (PRIORITY.index(c[0]) if c[0] in PRIORITY else len(PRIORITY), c[1]))
 
 
 def _pattern(key):
@@ -55,8 +59,8 @@ def _pattern(key):
 
 def load(lang):
     """Wczytuje katalog języka (pl = bez tłumaczenia)."""
-    global LANG, _EXACT, _PATTERNS
-    LANG, _EXACT, _PATTERNS = ALIASES.get(lang, lang) or 'pl', {}, []
+    global LANG, _EXACT, _PATTERNS, _RAW
+    LANG, _EXACT, _PATTERNS, _RAW = ALIASES.get(lang, lang) or 'pl', {}, [], {}
     if LANG == 'pl':
         return
     try:
@@ -73,6 +77,7 @@ def load(lang):
         except (OSError, ValueError):
             pass
     merged.update({k: v for k, v in (data.get("teksty") or data).items() if v})
+    _RAW.update(merged)
     pats = {}
     for k, v in merged.items():
         if k.startswith("_"):
@@ -118,6 +123,13 @@ def tr(s):
 
 
 _ = tr
+
+
+def tr_template(s):
+    """Tłumaczenie wzorca z miejscami na wartości („{n} pieśni”) – sam wzorzec, bez podstawiania."""
+    if LANG == 'pl' or not s:
+        return s
+    return _RAW.get(s) or tr(s)
 
 
 def system_language():

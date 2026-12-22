@@ -1,9 +1,9 @@
 <p align="center"><img src="program/ikony/liber_canticorum_128.png" width="128" alt="Liber Canticorum"></p>
 
-# Liber Canticorum 0.35.0
+# Liber Canticorum 0.64.5
 *Un recueil de chants liturgiques libre pour les musiciens, les chorales et les communautés de l'Église*
 
-🌐 [Polski](README.md) · [English](README.en.md) · **Français** · [Español](README.es.md)
+🌐 [Polski](README.md) · [English](README.en.md) · **Français** · [Español](README.es.md) · [Kiswahili](README.sw.md)
 
 *Liber canticorum* signifie en latin « livre des chants ». *Liber* veut dire « livre » et fait aussi penser à
 *libre*, comme le logiciel libre. L'icône est l'initiale rouge **C** de la première page
@@ -65,6 +65,21 @@ Les listes se filtrent par **catégorie**, **source (recueil)** et recherche. Pl
 (Maj/Ctrl+clic) peuvent être fusionnés ou recevoir ensemble une catégorie, des étiquettes ou une source.
 
 ## Nouveautés pas à pas
+
+**Nouveau en 0.38 – le swahili, langue prioritaire.** Toute l’interface est traduite en swahili, y compris le
+recueil hors ligne et la télécommande du téléphone, qui suivent désormais la langue de l’interface. Description en
+swahili : [README.sw.md](README.sw.md).
+
+**Nouveau en 0.37 – paquet de chants pour une autre installation de Liber Canticorum.** Fichier → « 📦 Exporter des
+chants en paquet… » enregistre les chants choisis dans un seul fichier `.lcpak` avec tous leurs éléments (texte, accords,
+réglages des diapositives, versions du texte, partitions avec aperçus, enregistrements, pièces jointes). Sur l’autre
+ordinateur : Fichier → « 📦 Importer un paquet de chants… » ou glissez le fichier sur la fenêtre. Les chants déjà présents
+sont fusionnés, rien n’est écrasé.
+
+**Nouveau en 0.36 – titres des parties au-dessus des paroles.** Tapez le titre d’une partie entre crochets au mot où
+elle commence, p. ex. `[Kondakion d’introduction] Ô, Victorieuse…`. Les diapositives (et le PPTX) l’affichent en petite
+italique au-dessus des paroles ; un réglage permet de les masquer. L’import depuis MuseScore / MusicXML reprend les titres
+du texte de portée et du texte de système, et réunit les parties solo et chœur écrites sur des portées différentes.
 
 **Nouveau en 0.31 – import de chants depuis des présentations PowerPoint et Impress** (.pptx, .odp, .ppt via
 LibreOffice) : une présentation = un chant, une diapositive = un couplet, la diapositive répétée = le refrain ;
@@ -129,7 +144,7 @@ plein écran par défaut (« ⚙ Plus de réglages »), enregistrement MP3 / OGG
 
 ## Installation
 
-Décompressez `LiberCanticorum_0.35.0.zip` et lancez :
+Décompressez `LiberCanticorum_0.64.5.zip` et lancez :
 - Windows : `Liber Canticorum.bat` (Python de python.org avec « Add python.exe to PATH »),
 - Linux : `Liber Canticorum.desktop` ou `program/start.sh` (Debian/Ubuntu : `sudo apt install python3-venv libportaudio2`),
 - macOS : `Liber Canticorum.command`.
