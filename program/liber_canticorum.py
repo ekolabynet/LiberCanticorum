@@ -49,8 +49,10 @@ import time
 import threading
 
 import modul_akordy as AK
+import modul_style as MS
 
 from PySide6.QtCore import Qt, QDate, QEvent, QKeyCombination, QRectF, QSizeF, QMarginsF, QTimer, Signal, QSettings, QSize, QUrl, QStringListModel
+from PySide6.QtGui import QSyntaxHighlighter
 from PySide6.QtGui import (QAction, QColor, QPen, QDesktopServices, QFont, QGuiApplication, QIcon, QImage,
                            QKeySequence, QPainter, QShortcut, QPageSize, QPdfWriter, QPixmap, QTextBlockFormat,
                            QTextCharFormat, QTextCursor, QTextDocument, QTextOption)
@@ -63,7 +65,7 @@ from PySide6.QtWidgets import (QApplication, QCheckBox, QColorDialog, QComboBox,
 
 APP_NAME = "Liber Canticorum"
 APP_MOTTO = "wolny śpiewnik liturgiczny dla muzyków, chórów i wspólnot Kościoła"
-VERSION = "0.65.0"
+VERSION = "0.65.1"
 # Linie wydań: parzysta druga liczba (0.64, 0.66…) – wersja stabilna, tylko poprawki błędów;
 # nieparzysta (0.65, 0.67…) – wersja rozwojowa z nowymi funkcjami do wypróbowania.
 VERSION_LINE = "stabilna" if int(VERSION.split(".")[1]) % 2 == 0 else "rozwojowa"
@@ -649,7 +651,7 @@ def smart_punctuate_lines(text_block):
         core, tail = m.group(1).rstrip(), m.group(2)
         if tail and not all(AK.is_part_title(x) for x in re.findall(r'\[([^\]]+)\]', tail)):
             core, tail = line, ''
-        if core and not core.endswith(('.', ',', ';', ':', '!', '?', '-', '–')):
+        if core and not core.endswith(('.', ',', ';', ':', '!', '?', '-', '–')) and not MS.TRAILING.search(core):
             core += '.' if i == len(lines) - 1 else ','
         out.append(core + tail)
     return out
@@ -678,12 +680,21 @@ def song_cfg(song):
     return cfg
 
 
+def number_verse(v, n):
+    """„1. ” przed zwrotką; gdy zwrotka zaczyna się stylem w osobnym wierszu ({podtytuł: …}) – numer za nim."""
+    m = MS.MARK.match(v)
+    st = MS.style_props(m.group(1)) if m else None
+    if st and st.get('line') and not re.match(r'^\s*\d+\.', v[m.end():]):
+        return v[:m.end()] + f" {n}. " + v[m.end():].lstrip()
+    return f"{n}. {v}"
+
+
 def song_slide_items(song):
     """Lista slajdów; slajd = lista (rodzaj, tekst), rodzaj: 'ref' lub 'verse'."""
     cfg = song_cfg(song)
     verses = process_verses(song.get('zwrotki_raw', ''), cfg['auto_interpunkcja'], cfg['reflow'])
     if cfg['numeruj']:
-        verses = [v if re.match(r'^\d+\.', v) else f"{i + 1}. {v}" for i, v in enumerate(verses)]
+        verses = [v if re.match(r'^\d+\.', v) else number_verse(v, i + 1) for i, v in enumerate(verses)]
     ref = clean_refren_text(song.get('refren', ''))
     if not cfg.get('tytuly_czesci', True):           # tytuły części ([Kondakion]) wyłączone – usuń z tekstu slajdów
         verses = [AK.strip_part_titles(v) for v in verses]
@@ -779,9 +790,57 @@ def make_doc(items, px, cfg, width):
                 first = False
             else:
                 cur.insertBlock(bf, cf)
-            cur.insertText(" ".join(chunk.split()) if is_t else chunk.replace('\n', '\u2028'), cf)
+            if is_t:
+                cur.insertText(" ".join(chunk.split()), cf)
+            else:
+                insert_marked(cur, chunk, cf, px)
     doc.setTextWidth(width)
     return doc
+
+
+def style_char_format(base, st, px):
+    """Format znaków fragmentu w stylu (akcent, uwaga, podtytuł, tłumaczenie…) na podstawie formatu wiersza."""
+    cf = QTextCharFormat(base)
+    f = QFont(base.font())
+    if st.get('font'):
+        f.setFamily(st['font'])
+    size = int(st.get('size') or 100)
+    if size != 100:
+        f.setPixelSize(max(1, int(px * size / 100)))
+    if st.get('bold') is not None:
+        f.setBold(bool(st['bold']))
+    if st.get('italic') is not None:
+        f.setItalic(bool(st['italic']))
+    if st.get('underline') is not None:
+        f.setUnderline(bool(st['underline']))
+    cf.setFont(f)
+    if st.get('color') and QColor(st['color']).isValid():
+        c = QColor(st['color'])
+        c.setAlpha(base.foreground().color().alpha())
+        cf.setForeground(c)
+    return cf
+
+
+def insert_marked(cur, text, cf, px):
+    """Tekst wiersza ze znacznikami {styl: …} i „//” → fragmenty z własnym formatem; styl „osobny wiersz”
+    zaczyna i kończy się łamaniem wiersza (U+2028 – w tym samym akapicie slajdu)."""
+    if not MS.has_marks(text):
+        cur.insertText(text.replace('\n', '\u2028'), cf)
+        return
+    at_start, pending = True, False
+    for seg, key in MS.parse(text):
+        st = MS.style_props(key) if key else None
+        line = bool(st and st.get('line'))
+        if line or pending:
+            seg = seg.lstrip()
+            if not seg:
+                continue
+            if not at_start:
+                cur.insertText('\u2028', cf)
+        if line:
+            seg = seg.rstrip()
+        cur.insertText(seg.replace('\n', '\u2028'), style_char_format(cf, st, px) if st else cf)
+        at_start, pending = False, line
 
 
 def fit_px(items, cfg, W, H):
@@ -1145,16 +1204,40 @@ def export_pptx(deck, path):
                         par.space_before = Pt(pt * 0.25)
                 elif bi == len(blocks) - 1 and j < len(s.items) - 1:
                     par.space_after = Pt(pt * 0.45)
-                for li, line in enumerate([" ".join(chunk.split())] if is_t else chunk.split('\n')):
-                    if li:
-                        par.add_line_break()
-                    r = par.add_run()
-                    r.text = line
-                    r.font.size = Pt(pt * TITLE_SCALE if is_t else pt)
-                    r.font.bold = not is_t
-                    r.font.italic = is_t
-                    r.font.name = s.cfg['font']
-                    r.font.color.rgb = rgb(s.cfg['kolor_refrenu'] if kind == 'ref' else s.cfg['kolor_tekstu'])
+                base_col = s.cfg['kolor_refrenu'] if kind == 'ref' else s.cfg['kolor_tekstu']
+                if is_t:
+                    runs = [(" ".join(chunk.split()), None)]
+                else:                                   # style w tekście: fragmenty; „//” i osobne wiersze – łamanie
+                    runs = []
+                    for seg, key in (MS.parse(chunk) if MS.has_marks(chunk) else [(chunk, None)]):
+                        st = MS.style_props(key) if key else None
+                        if st and st.get('line'):
+                            if runs:
+                                runs.append(("\n", None))
+                            runs += [(seg.strip(), st), ("\n", None)]
+                        else:
+                            if runs and runs[-1][0] == "\n":
+                                seg = seg.lstrip()
+                            runs.append((seg, st))
+                    while runs and runs[-1][0] == "\n":
+                        runs.pop()
+                for seg, st in runs:
+                    for li, line in enumerate(seg.split('\n')):
+                        if li:
+                            par.add_line_break()
+                        if not line:
+                            continue
+                        r = par.add_run()
+                        r.text = line
+                        st_ = st or {}
+                        r.font.size = Pt((pt * TITLE_SCALE if is_t else pt) * int(st_.get('size') or 100) / 100)
+                        r.font.bold = (not is_t) if st_.get('bold') is None else bool(st_['bold'])
+                        r.font.italic = is_t if st_.get('italic') is None else bool(st_['italic'])
+                        if st_.get('underline'):
+                            r.font.underline = True
+                        r.font.name = st_.get('font') or s.cfg['font']
+                        r.font.color.rgb = rgb(st_['color'] if st_.get('color') and QColor(st_['color']).isValid()
+                                               else base_col)
     prs.save(path)
     for f in bg_cache.values():
         try:
@@ -1291,6 +1374,11 @@ def _ui_t(template, **kw):
 
 
 def song_blocks(song):
+    """Bloki tekstu do eksportów (DOCX, TXT, HTML, śpiewnik PDF, pilot) – bez znaczników stylów; „//” dzieli wiersze."""
+    return [(label, MS.plain_lines(lines)) for label, lines in _song_blocks(song)]
+
+
+def _song_blocks(song):
     """Pieśń → [(etykieta, [wersy])]: refren, zwrotki, przypomnienia „(Refren)”.
     Pieśń z zestawu z tekstem dnia (antyfona, psalm, aklamacja) – tekst dnia zamiast zwykłego tekstu pieśni;
     fragment tekstowy zestawu – jego akapity; fragmenty przy pieśni – na końcu."""
@@ -1938,7 +2026,8 @@ class SongDB:
         extra = ""
         if song.get('id'):                               # wersje tekstu też są przeszukiwane
             extra = " ".join(f"{v['nazwa']} {v['refren']} {v['zwrotki']}" for v in self.versions(song['id']))
-        search = fold(" ".join([song.get('title', ''), song.get('refren', ''), song.get('zwrotki_raw', ''),
+        search = fold(" ".join([song.get('title', ''), MS.unwrap(song.get('refren', '')).replace("//", " "),
+                                MS.unwrap(song.get('zwrotki_raw', '')).replace("//", " "),
                                 song.get('tagi', ''), song.get('uwagi', ''), song.get('kategoria', ''),
                                 song.get('spiewnik', ''), extra]))
         vals = (song.get('title') or 'Bez tytułu', song.get('refren', ''), song.get('zwrotki_raw', ''),
@@ -3402,6 +3491,340 @@ class ColorButton(QPushButton):
             self.changed.emit()
 
 
+# =====================================================================
+# STYLE W TEKŚCIE: podświetlanie znaczników, pasek stylów, okno „Style tekstu”
+# =====================================================================
+
+def style_insert_name(key):
+    """Nazwa wstawiana do tekstu: „tłumaczenie”, „kursywa”, „mój styl” (klucz bez polskich liter też działa)."""
+    st = MS.style_props(key) or {}
+    return (st.get('nazwa') or key).split(" (")[0].strip().lower() or key
+
+
+class MarkHighlighter(QSyntaxHighlighter):
+    """Znaczniki {styl: …} szare i małe, tekst w środku – w wyglądzie stylu; „//” – czerwone; nieznany styl – falką."""
+
+    def highlightBlock(self, text):
+        gray = QTextCharFormat()
+        gray.setForeground(QColor("#9a8f7d"))
+        for m in MS.MARK.finditer(text):
+            st = MS.style_props(m.group(1))
+            self.setFormat(m.start(), m.start(2) - m.start(), gray)
+            self.setFormat(m.end() - 1, 1, gray)
+            if not st:
+                bad = QTextCharFormat()
+                bad.setUnderlineStyle(QTextCharFormat.WaveUnderline)
+                bad.setUnderlineColor(QColor("#c0392b"))
+                bad.setToolTip(_ui("Nieznany styl – na slajdzie zwykły tekst"))
+                self.setFormat(m.start(1), len(m.group(1)), bad)
+                continue
+            f = QTextCharFormat()
+            if st.get('bold'):
+                f.setFontWeight(QFont.Bold)
+            if st.get('italic'):
+                f.setFontItalic(True)
+            if st.get('underline'):
+                f.setFontUnderline(True)
+            if st.get('color'):
+                f.setForeground(QColor(MS.darken(st['color'])))
+            if int(st.get('size') or 100) < 90:
+                f.setBackground(QColor(0, 0, 0, 14))
+            self.setFormat(m.start(2), len(m.group(2)), f)
+        br = QTextCharFormat()
+        br.setForeground(QColor("#c0392b"))
+        br.setFontWeight(QFont.Bold)
+        for m in re.finditer(r"//", text):
+            self.setFormat(m.start(), 2, br)
+
+
+class StyleBar(QWidget):
+    """Pasek nad polami tekstu: zaznacz fragment i kliknij styl; „↵ //” – twarde łamanie wiersza."""
+
+    def __init__(self, editors, on_settings=None, parent=None):
+        super().__init__(parent)
+        self.editors = list(editors)
+        self.target = self.editors[0] if self.editors else None
+        self.on_settings = on_settings
+        import modul_widoki
+        self.lay = modul_widoki.FlowLayout(self, spacing=3, stretch=False)   # wąska kolumna – przyciski w kilku wierszach
+        self.lay.setContentsMargins(0, 0, 0, 0)
+        self.hl = [MarkHighlighter(ed.document()) for ed in self.editors]
+        for ed in self.editors:
+            ed.installEventFilter(self)
+        self.refresh()
+
+    def eventFilter(self, obj, ev):
+        if ev.type() == QEvent.FocusIn and obj in self.editors:
+            self.target = obj
+        return False
+
+    def refresh(self):
+        """Przyciski według aktualnej listy stylów (po zmianie w oknie „Style tekstu”)."""
+        while self.lay.count():
+            it = self.lay.takeAt(0)
+            if it.widget():
+                it.widget().deleteLater()
+        lab = QLabel(_ui("Styl:"))
+        lab.setStyleSheet("color: #7a6a55;")
+        self.lay.addWidget(lab)
+        for key, st in MS.STYLES.items():
+            b = QToolButton()
+            b.setText({'b': "B", 'i': "I", 'u': "U"}.get(key, _ui(st.get('nazwa') or key).split(" (")[0]))
+            f = b.font()
+            if key == 'b':
+                f.setBold(True)
+            elif key == 'i':
+                f.setItalic(True)
+            elif key == 'u':
+                f.setUnderline(True)
+            b.setFont(f)
+            b.setToolTip(_ui_t("Zaznacz tekst i kliknij – {a}", a="{" + style_insert_name(key) + ": …}"))
+            b.clicked.connect(lambda _=False, k=key: self.apply(k))
+            self.lay.addWidget(b)
+        for txt, tip, fn in (("↵ //", _ui("Twarde łamanie wiersza – nowy wiersz na slajdzie także przy „łącz wersy”"),
+                              self.hard_break),
+                             ("✕", _ui("Usuń style z zaznaczenia (albo z bieżącego wiersza)"), self.clear)):
+            b = QToolButton()
+            b.setText(txt)
+            b.setToolTip(tip)
+            b.clicked.connect(fn)
+            self.lay.addWidget(b)
+        if self.on_settings:
+            b = QToolButton()
+            b.setText(_ui("⚙ Style…"))
+            b.setToolTip(_ui("Wygląd stylów na slajdach: pogrubienie, kursywa, czcionka, wielkość, kolor, osobny wiersz"))
+            b.clicked.connect(self.on_settings)
+            self.lay.addWidget(b)
+
+    def _cursor(self):
+        ed = self.target or (self.editors[0] if self.editors else None)
+        return ed, (ed.textCursor() if ed else None)
+
+    def apply(self, key):
+        ed, c = self._cursor()
+        if not ed:
+            return
+        name = style_insert_name(key)
+        if c.hasSelection():
+            sel = c.selectedText().replace("\u2029", "\n")
+            c.insertText(MS.wrap(MS.unwrap(sel), name))
+        else:
+            c.insertText("{" + name + ": }")
+            c.movePosition(QTextCursor.Left)
+            ed.setTextCursor(c)
+        ed.setFocus()
+
+    def hard_break(self):
+        ed, c = self._cursor()
+        if not ed:
+            return
+        c.insertText(" // ")
+        ed.setFocus()
+
+    def clear(self):
+        ed, c = self._cursor()
+        if not ed:
+            return
+        if not c.hasSelection():
+            c.select(QTextCursor.LineUnderCursor)
+        c.insertText(MS.unwrap(c.selectedText().replace("\u2029", "\n")))
+        ed.setFocus()
+
+
+class StylesDialog(QDialog):
+    """Okno „Style tekstu”: wygląd drobnych stylów (akcent, uwaga, podtytuł, tłumaczenie…) na slajdach i w PPTX."""
+
+    TRI = (("jak reszta tekstu", None), ("tak", True), ("nie", False))
+
+    def __init__(self, cfg, parent=None):
+        super().__init__(parent)
+        import copy
+        self.setWindowTitle(_ui("Style tekstu na slajdach"))
+        self.cfg = dict(cfg)
+        self.work = copy.deepcopy(MS.STYLES)
+        self.cur = None
+        lay = QHBoxLayout(self)
+        left = QVBoxLayout()
+        self.lst = QListWidget()
+        self.lst.currentRowChanged.connect(self._pick)
+        left.addWidget(self.lst, 1)
+        self.b_new = QPushButton(_ui("＋ Nowy styl…"))
+        self.b_del = QPushButton(_ui("✕ Usuń styl"))
+        self.b_reset = QPushButton(_ui("↺ Domyślny wygląd"))
+        for b, fn in ((self.b_new, self._new), (self.b_del, self._delete), (self.b_reset, self._reset)):
+            b.clicked.connect(fn)
+            left.addWidget(b)
+        lay.addLayout(left, 1)
+        right = QVBoxLayout()
+        form = QFormLayout()
+        self.e_name = QLineEdit()
+        self.e_mark = QLabel()
+        self.e_mark.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        self.e_mark.setStyleSheet("color: #7a6a55;")
+        self.c_bold, self.c_ital, self.c_und = QComboBox(), QComboBox(), QComboBox()
+        for cb in (self.c_bold, self.c_ital, self.c_und):
+            for lab, v in self.TRI:
+                cb.addItem(_ui(lab), v)
+        self.k_font = QCheckBox(_ui("inna czcionka:"))
+        self.e_font = QFontComboBox()
+        self.e_size = QSpinBox(minimum=30, maximum=200, singleStep=5, suffix=" %")
+        self.k_col = QCheckBox(_ui("własny kolor:"))
+        self.e_col = ColorButton("#ffd27a")
+        self.k_line = QCheckBox(_ui("w osobnym wierszu (np. tłumaczenie, podtytuł)"))
+        hf = QHBoxLayout()
+        hf.addWidget(self.k_font)
+        hf.addWidget(self.e_font, 1)
+        hc = QHBoxLayout()
+        hc.addWidget(self.k_col)
+        hc.addWidget(self.e_col)
+        hc.addStretch(1)
+        form.addRow(_ui("Nazwa:"), self.e_name)
+        form.addRow(_ui("W tekście:"), self.e_mark)
+        form.addRow(_ui("Pogrubienie:"), self.c_bold)
+        form.addRow(_ui("Kursywa (pochylenie):"), self.c_ital)
+        form.addRow(_ui("Podkreślenie:"), self.c_und)
+        form.addRow(_ui("Czcionka:"), hf)
+        form.addRow(_ui("Wielkość:"), self.e_size)
+        form.addRow(_ui("Kolor:"), hc)
+        form.addRow("", self.k_line)
+        right.addLayout(form)
+        self.preview = QLabel()
+        self.preview.setMinimumSize(560, 250)
+        self.preview.setAlignment(Qt.AlignCenter)
+        right.addWidget(self.preview, 1)
+        hint = QLabel(_ui("Zapis w tekście pieśni: {nazwa: tekst} – np. {akcent: Alleluja}, {tłumaczenie: Glory to God}; "
+                          "twarde łamanie wiersza: //. Style są wspólne dla wszystkich pieśni."))
+        hint.setWordWrap(True)
+        hint.setStyleSheet("color: #7a6a55;")
+        right.addWidget(hint)
+        bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        bb.accepted.connect(self.accept)
+        bb.rejected.connect(self.reject)
+        right.addWidget(bb)
+        lay.addLayout(right, 2)
+        for w_ in (self.c_bold, self.c_ital, self.c_und):
+            w_.currentIndexChanged.connect(self._store)
+        self.e_name.textEdited.connect(self._store)
+        self.k_font.toggled.connect(self._store)
+        self.e_font.currentFontChanged.connect(self._store)
+        self.e_size.valueChanged.connect(self._store)
+        self.k_col.toggled.connect(self._store)
+        self.e_col.changed.connect(self._store)
+        self.k_line.toggled.connect(self._store)
+        self._fill_list()
+        self.lst.setCurrentRow(0)
+        self.resize(960, 560)
+
+    def _fill_list(self, select=None):
+        self.lst.blockSignals(True)
+        self.lst.clear()
+        for k, st in self.work.items():
+            it = QListWidgetItem(_ui(st.get('nazwa') or k))
+            it.setData(Qt.UserRole, k)
+            self.lst.addItem(it)
+        self.lst.blockSignals(False)
+        if select is not None:
+            keys = list(self.work)
+            self.lst.setCurrentRow(keys.index(select) if select in keys else 0)
+
+    def _pick(self, row):
+        if row < 0:
+            return
+        self.cur = self.lst.item(row).data(Qt.UserRole)
+        st = self.work[self.cur]
+        self._loading = True
+        self.e_name.setText(st.get('nazwa') or self.cur)
+        self.e_name.setEnabled(self.cur not in MS.BUILTIN)
+        self.e_mark.setText("{" + (st.get('nazwa') or self.cur).split(" (")[0].lower() + ": …}")
+        for cb, p in ((self.c_bold, 'bold'), (self.c_ital, 'italic'), (self.c_und, 'underline')):
+            cb.setCurrentIndex([v for _, v in self.TRI].index(st.get(p)))
+        self.k_font.setChecked(bool(st.get('font')))
+        if st.get('font'):
+            self.e_font.setCurrentFont(QFont(st['font']))
+        self.e_size.setValue(int(st.get('size') or 100))
+        self.k_col.setChecked(bool(st.get('color')))
+        if st.get('color'):
+            self.e_col.set_color(st['color'])
+        self.k_line.setChecked(bool(st.get('line')))
+        self.b_del.setEnabled(self.cur not in MS.BUILTIN)
+        self.b_reset.setEnabled(self.cur in MS.BUILTIN)
+        self._loading = False
+        self._preview()
+
+    def _store(self, *_):
+        if getattr(self, '_loading', False) or not self.cur:
+            return
+        st = self.work[self.cur]
+        if self.cur not in MS.BUILTIN and self.e_name.text().strip():
+            st['nazwa'] = self.e_name.text().strip()
+            self.lst.currentItem().setText(st['nazwa'])
+        st['bold'], st['italic'], st['underline'] = (cb.currentData() for cb in (self.c_bold, self.c_ital, self.c_und))
+        st['font'] = self.e_font.currentFont().family() if self.k_font.isChecked() else ''
+        st['size'] = self.e_size.value()
+        st['color'] = self.e_col.color if self.k_col.isChecked() else ''
+        st['line'] = self.k_line.isChecked()
+        self._preview()
+
+    def _new(self):
+        name, ok = QInputDialog.getText(self, APP_NAME, _ui("Nazwa nowego stylu (np. solista, wezwanie):"))
+        k = MS.key_of(name)
+        if not ok or not k:
+            return
+        if k in self.work:
+            QMessageBox.information(self, APP_NAME, _ui("Styl o tej nazwie już jest."))
+            return
+        self.work[k] = dict(MS.PROPS, nazwa=name.strip(), italic=True)
+        self._fill_list(select=k)
+
+    def _delete(self):
+        if self.cur and self.cur not in MS.BUILTIN:
+            del self.work[self.cur]
+            self._fill_list(select=next(iter(self.work)))
+
+    def _reset(self):
+        if self.cur in MS.BUILTIN:
+            self.work[self.cur] = dict(MS.PROPS, **MS.DEFAULT_STYLES[self.cur])
+            self._pick(self.lst.currentRow())
+
+    def _preview(self):
+        """Próbka na tle i w kolorach bieżącej pieśni: zwykły tekst, ten styl i twarde łamanie."""
+        if not self.cur:
+            return
+        name = (self.work[self.cur].get('nazwa') or self.cur).split(" (")[0].lower()
+        sample = _ui("Chwała na wysokości Bogu,") + " {" + name + ": " + _ui("przykład stylu") + "} " + \
+            _ui("a na ziemi pokój // ludziom dobrej woli.")
+        saved = dict(MS.STYLES)
+        MS.STYLES.clear()
+        MS.STYLES.update(self.work)
+        try:
+            W, H = 960, 300
+            px = 46
+            doc = make_doc([('verse', sample)], px, self.cfg, W - 60)
+            pm = QPixmap(W, H)
+            pm.fill(QColor(self.cfg.get('kolor_tla', '#000000')))
+            p = QPainter(pm)
+            p.setRenderHint(QPainter.Antialiasing)
+            p.translate(30, max(0, (H - doc.size().height()) / 2))
+            doc.drawContents(p)
+            p.end()
+        finally:
+            MS.STYLES.clear()
+            MS.STYLES.update(saved)
+        self.preview.setPixmap(pm.scaled(self.preview.width(), self.preview.height(), Qt.KeepAspectRatio,
+                                         Qt.SmoothTransformation))
+
+    def result_styles(self):
+        """Różnice względem wbudowanych – do zapisania w ustawieniach."""
+        saved = dict(MS.STYLES)
+        MS.STYLES.clear()
+        MS.STYLES.update(self.work)
+        try:
+            return MS.user_styles()
+        finally:
+            MS.STYLES.clear()
+            MS.STYLES.update(saved)
+
+
 class MassPage(QWidget):
     """Prosty widok zestawu na Mszę: data, części Mszy z pieśniami, dodawanie / usuwanie, liturgia dnia, pokaz."""
 
@@ -3968,7 +4391,7 @@ class ComboPage(QWidget):
         # część główna: gotowe widoki Nut i Tekstów bez ich własnych list pieśni
         self.scores = wid.ScoresPage(mw.db, mw.set_entries, mw._attachment_pages, mw._v_play, mw._v_open,
                                      mw._v_search, mw._v_omr, mw._v_melody, minimal=True)   # Występ: tylko nuty
-        self.texts = wid.TextsPage(mw.db, mw.set_entries, mw._go_slides, mw._go_edit)
+        self.texts = wid.TextsPage(mw.db, mw.set_entries, mw._go_slides, mw._go_edit, on_format=mw.format_text_dialog)
         for page in (self.scores, self.texts):
             page.picker.hide()
             page.layout().setContentsMargins(0, 0, 0, 0)
@@ -4682,7 +5105,7 @@ class RehearsalPage(QWidget):
         self.picker.chosen.connect(self.show_song)
         self.scores = wid.ScoresPage(mw.db, mw.set_entries, mw._attachment_pages, lambda sid, aid: self.load_sound(),
                                      mw._v_open, mw._v_search, mw._v_omr, mw._v_melody, on_edit=mw.edit_score)
-        self.texts = wid.TextsPage(mw.db, mw.set_entries, mw._go_slides, mw._go_edit)
+        self.texts = wid.TextsPage(mw.db, mw.set_entries, mw._go_slides, mw._go_edit, on_format=mw.format_text_dialog)
         for page in (self.scores, self.texts):
             page.picker.hide()
             page.layout().setContentsMargins(0, 0, 0, 0)
@@ -6391,6 +6814,7 @@ class MainWindow(QMainWindow):
     def __init__(self, db_path):
         super().__init__()
         self.settings = QSettings("LiberCanticorum", "LiberCanticorum")
+        MS.set_styles(self.settings.value("style_tekstu", "") or "")      # style w tekście (akcent, tłumaczenie…)
         self.db = SongDB(db_path)
         self.song = None
         self.dirty = False
@@ -6707,12 +7131,14 @@ class MainWindow(QMainWindow):
         form.addRow("Tagi:", self.e_tags)
         form.addRow("Uwagi:", self.e_notes)
         ml.addLayout(form)
-        ml.addWidget(QLabel("Refren:"))
         self.e_ref = QPlainTextEdit()
         self.e_ref.setMaximumHeight(110)
+        self.e_verses = QPlainTextEdit()
+        self.style_bar = StyleBar([self.e_ref, self.e_verses], self.styles_dialog)
+        ml.addWidget(self.style_bar)
+        ml.addWidget(QLabel("Refren:"))
         ml.addWidget(self.e_ref)
         ml.addWidget(QLabel("Zwrotki (numerowane „1.”, „2.” lub oddzielone pustą linią):"))
-        self.e_verses = QPlainTextEdit()
         ml.addWidget(self.e_verses, 1)
         for x in (self.e_title, self.e_tags, self.e_notes):
             x.textChanged.connect(self.on_edit)
@@ -6822,6 +7248,12 @@ class MainWindow(QMainWindow):
         hl4.addWidget(self.w['margines_x'])
         hl4.addWidget(self.w['margines_y'])
         g.addLayout(hl4, r, 3)
+        r += 1
+        b_st = QPushButton(_ui("🎨 Style w tekście…"))
+        b_st.setToolTip(_ui("Akcent, uwaga, podtytuł, tłumaczenie, pogrubienie, kursywa… – wygląd fragmentów oznaczonych "
+                            "w tekście {styl: …}; twarde łamanie wiersza: //"))
+        b_st.clicked.connect(self.styles_dialog)
+        g.addWidget(b_st, r, 0, 1, 2)
         r += 1
         self.bg_hint = QLabel("Wybór tła ustawia zalecane kolory tekstu i marginesy (można je potem zmienić).")
         self.bg_hint.setStyleSheet("color: gray;")
@@ -7056,7 +7488,8 @@ class MainWindow(QMainWindow):
                                                  (lambda u=u, t=t, d=d, a=a: self._open_support(t, u, d, a)))
                                                 for ic, t, d, u, a in SUPPORT])
         self._add_lang_button()
-        self.v_texts = mw.TextsPage(self.db, self.set_entries, self._go_slides, self._go_edit)
+        self.v_texts = mw.TextsPage(self.db, self.set_entries, self._go_slides, self._go_edit,
+                                    on_format=self.format_text_dialog)
         self.v_slides = mw.SlidesPage(self.db, self.set_entries, build_song_deck, SlideView, slide_pixmap,
                                       lambda deck, i: self._open_present(deck, i, True), self.present_setlist)
         self.v_mass = MassPage(self)
@@ -8024,6 +8457,91 @@ class MainWindow(QMainWindow):
         if song.get('zwrotki_raw') or song.get('refren'):
             self.set_dirty(True)
         self.e_title.setFocus()
+
+    # ---- style w tekście (0.65.1)
+    def styles_dialog(self, *_, parent=None):
+        """Okno „Style tekstu”; po OK – zapis w ustawieniach i odświeżenie slajdów."""
+        d = StylesDialog(self.editor_song().get('config') or self.default_cfg(), parent or self)
+        d.cfg = dict(DEFAULT_CFG, **d.cfg)
+        if not d.exec():
+            return False
+        js = d.result_styles()
+        self.settings.setValue("style_tekstu", json.dumps(js, ensure_ascii=False))
+        MS.set_styles(js)
+        self.styles_changed()
+        return True
+
+    def styles_changed(self):
+        for bar in self.findChildren(StyleBar):
+            bar.refresh()
+            for h in bar.hl:
+                h.rehighlight()
+        self._pilot_set_deck = (None, [])
+        self.rebuild_timer.start()
+        self.pilot_invalidate()
+
+    def format_text_dialog(self, sid, after=None):
+        """Szybkie formatowanie tekstu pieśni (z widoku Teksty): style, twarde łamania, podgląd slajdów, zapis."""
+        if self.song and self.song.get('id') == sid and self.dirty and not self.maybe_save():
+            return False
+        song = self.db.get(sid)
+        if not song:
+            return False
+        d = QDialog(self)
+        d.setWindowTitle(_ui_t("Style w tekście – {a}", a=song['title']))
+        lay = QHBoxLayout(d)
+        left = QVBoxLayout()
+        e_ref = QPlainTextEdit(song.get('refren', ''))
+        e_ref.setMaximumHeight(120)
+        e_ver = QPlainTextEdit(song.get('zwrotki_raw', ''))
+        bar = StyleBar([e_ref, e_ver], lambda: self.styles_dialog(parent=d) and refresh_preview())
+        hint = QLabel(_ui("Zaznacz fragment i kliknij styl. „↵ //” wstawia twarde łamanie wiersza. "
+                          "Na slajdach widać style, w eksportach tekstowych – sam tekst."))
+        hint.setWordWrap(True)
+        hint.setStyleSheet("color: #7a6a55;")
+        left.addWidget(hint)
+        left.addWidget(bar)
+        left.addWidget(QLabel(_ui("Refren:")))
+        left.addWidget(e_ref)
+        left.addWidget(QLabel(_ui("Zwrotki:")))
+        left.addWidget(e_ver, 1)
+        bb = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Cancel)
+        bb.accepted.connect(d.accept)
+        bb.rejected.connect(d.reject)
+        left.addWidget(bb)
+        lay.addLayout(left, 3)
+        prev = QListWidget()
+        prev.setViewMode(QListWidget.IconMode)
+        prev.setIconSize(QSize(320, 180))
+        prev.setResizeMode(QListWidget.Adjust)
+        prev.setMovement(QListWidget.Static)
+        prev.setMinimumWidth(360)
+        lay.addWidget(prev, 2)
+        timer = QTimer(d, singleShot=True, interval=350)
+
+        def refresh_preview():
+            prev.clear()
+            deck, _ = build_song_deck(dict(song, refren=e_ref.toPlainText(), zwrotki_raw=e_ver.toPlainText()))
+            for sl in deck[:12]:
+                prev.addItem(QListWidgetItem(QIcon(slide_pixmap(sl, 320)), ""))
+        timer.timeout.connect(refresh_preview)
+        e_ref.textChanged.connect(timer.start)
+        e_ver.textChanged.connect(timer.start)
+        refresh_preview()
+        d.resize(1280, 760)
+        if not d.exec():
+            return False
+        if (e_ref.toPlainText(), e_ver.toPlainText()) == (song.get('refren', ''), song.get('zwrotki_raw', '')):
+            return False
+        song['refren'], song['zwrotki_raw'] = e_ref.toPlainText(), e_ver.toPlainText()
+        self.db.save(song)
+        if self.song and self.song.get('id') == sid:          # ta pieśń jest w edytorze – wczytaj na nowo
+            self.load_into_editor(self.db.get(sid))
+        self.pilot_invalidate()
+        if after:
+            after()
+        self.statusBar().showMessage(_ui_t("Zapisano: {a}", a=song['title']), 4000)
+        return True
 
     def open_song(self, sid):
         if self.song and self.song.get('id') == sid:
@@ -12451,7 +12969,7 @@ td.title b{{font-size:1.05em}}.small{{color:#888;font-size:.82em}}td.key b{{whit
             'set_title': self.mass_title(), 'set_kind': self.set_kind(),
             'song_id': sid, 'song_title': song['title'] if song else '', 'attachments': atts,
             'set_index': set_index, 'set_notes': set_notes, 'set_texts': set_texts,
-            'slide_items': [{'kind': k, 'text': t} for k, t in cur_items],
+            'slide_items': [{'kind': k, 'text': MS.plain(t)} for k, t in cur_items],
             'song_ver': hash(tuple((song or {}).get(k, '') for k in ('title', 'refren', 'zwrotki_raw', 'akordy'))) & 0xffffffff,
         }
         self.pilot.publish(state, images)

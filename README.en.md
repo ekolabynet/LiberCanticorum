@@ -1,6 +1,6 @@
 <p align="center"><img src="program/ikony/liber_canticorum_128.png" width="128" alt="Liber Canticorum"></p>
 
-# Liber Canticorum 0.65.0
+# Liber Canticorum 0.65.1
 
 > **Release lines:** an even second number (0.64, 0.66…) is the **stable** line – bug fixes only; an odd one (0.65, 0.67…) is the **development** line with new features to try.
 *A free liturgical songbook for musicians, choirs and Church communities*
@@ -210,6 +210,11 @@ default (“⚙ More settings” for the rest), save as MP3 / OGG / FLAC / WAV.
 
 **Chords for guitarists** – lyrics with chords, transposition, chords centred in the free space next to the text.
 
+**New in 0.65.1 (development line) – text styles on slides.** Mark passages in the lyrics with small styles using the
+**Style:** bar above the text fields (or **🎨 Text styles** in the Lyrics view): `{akcent: …}`, `{uwaga: …}`,
+`{podtytuł: …}`, `{tłumaczenie: …}`, bold, italic, underline, plus your own styles; `//` is a hard line break. The look of
+each style (bold, italic, font, size, colour, own line) is set in **⚙ Styles…**; text exports get plain text.
+
 **New in 0.65.0 (development line) – texts in the set.** Attach the text of the day (antiphon, psalm, acclamation) to a
 standard melody in the set (**📜 Texts…**, optionally from the liturgy of the day): the projector shows only its refrain,
 while the service PDF, team package and study materials put a page with the text right after the melody's score. Add
@@ -218,7 +223,7 @@ to a song; they appear in the plan, the PDFs, the phone remote and the study mat
 
 ## Installation
 
-Unpack `LiberCanticorum_0.65.0.zip` and run:
+Unpack `LiberCanticorum_0.65.1.zip` and run:
 - Windows: `Liber Canticorum.bat` (Python from python.org with “Add python.exe to PATH” is required),
 - Linux: `Liber Canticorum.desktop` or `program/start.sh` (Debian/Ubuntu may need `sudo apt install python3-venv libportaudio2`),
 - macOS: `Liber Canticorum.command`.

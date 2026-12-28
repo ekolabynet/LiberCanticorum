@@ -127,8 +127,9 @@ def build_songbook_html(songs, title="Śpiewnik", attachments_for=None, include_
                 light = S.background_is_light(deck[0])
         ref = S.clean_refren_text(song.get('refren', ''))
         lyrics = {
-            'ref': [l.strip() for l in ref.splitlines() if l.strip()],
-            'verses': [v.split("\n") for v in S.process_verses(song.get('zwrotki_raw', ''), auto_punctuate=False, reflow=False)],
+            'ref': S.MS.plain_lines([l.strip() for l in ref.splitlines() if l.strip()]),
+            'verses': [S.MS.plain_lines(v.split("\n"))
+                       for v in S.process_verses(song.get('zwrotki_raw', ''), auto_punctuate=False, reflow=False)],
             'repeat': bool(cfg.get('powtarzaj_refren')),
         }
         scores = []
@@ -154,7 +155,7 @@ def build_songbook_html(songs, title="Śpiewnik", attachments_for=None, include_
             'id': song.get('id') or n + 1, 'title': song.get('title', ''), 'cat': song.get('kategoria', ''),
             'tags': song.get('tagi', ''), 'notes': song.get('uwagi', ''), 'lyrics': lyrics, 'scores': scores,
             'chords': song.get('akordy', '') or '',
-            'slides': [{'items': s.items, 'px': s.px} for s in deck],
+            'slides': [{'items': [(k, S.MS.plain(t)) for k, t in s.items], 'px': s.px} for s in deck],
             'look': {'W': W, 'H': H, 'mx': float(cfg.get('margines_x', 7)), 'my': float(cfg.get('margines_y', 5)),
                      'font': cfg['font'], 'text': cfg['kolor_tekstu'], 'ref': cfg['kolor_refrenu'], 'bgc': cfg['kolor_tla'],
                      'bg': bg_key, 'dim': int(cfg.get('przyciemnienie', 0)) if bg_key else 0, 'light': light,

@@ -1,6 +1,6 @@
 <p align="center"><img src="program/ikony/liber_canticorum_128.png" width="128" alt="Liber Canticorum"></p>
 
-# Liber Canticorum 0.65.0
+# Liber Canticorum 0.65.1
 *Wolny śpiewnik liturgiczny dla muzyków, chórów i wspólnot Kościoła*  
 *A free liturgical songbook for musicians, choirs and Church communities*
 
@@ -189,6 +189,22 @@ Wygląd: jasny pergamin bez ozdobników, w prawym dolnym rogu inicjał „C” z
 (Ustawienia → „Wygląd: jasny pergamin” – można wyłączyć).
 
 ## Krok po kroku: nowe funkcje
+
+**Nowość w 0.65.1 (wersja rozwojowa) – style w tekście slajdów i twarde łamanie wiersza.**
+1. **Oznaczanie fragmentów stylami.** Nad polami Refren i Zwrotki jest pasek **Styl:** z przyciskami Akcent, Uwaga,
+   Podtytuł, Tłumaczenie, **B**, *I*, U i Zwykły. Zaznacz fragment i kliknij styl, a w tekście pojawi się zapis
+   `{akcent: ludziom}`. Bez zaznaczenia przycisk wstawia pusty znacznik.
+   - W zakładce **Teksty** przycisk **🎨 Style w tekście** otwiera to samo z podglądem slajdów i zapisem.
+   - Edytor podświetla znaczniki na szaro, a tekst w środku pokazuje w wyglądzie stylu. Nieznany styl jest podkreślony falką.
+2. **Twarde łamanie wiersza `//`.** Przycisk **↵ //**. Nowy wiersz na slajdzie działa także przy „Łącz wersy”.
+   Wiersz zakończony znacznikiem albo `//` nie dostaje automatycznego przecinka.
+3. **Wygląd stylów:** **⚙ Style…** na pasku albo **🎨 Style w tekście…** w zakładce „Wygląd slajdów”.
+   - Dla każdego stylu: pogrubienie, kursywa (pochylenie), podkreślenie, czcionka, wielkość w %, kolor i „w osobnym wierszu”.
+   - Domyślnie: akcent – złoty i pogrubiony; uwaga – mała kursywa; podtytuł i tłumaczenie – w osobnym wierszu, kursywą, mniejsze.
+   - Można dodać własny styl, np. „solista”. Style są wspólne dla wszystkich pieśni.
+4. **Gdzie widać style:** na slajdach, w pokazie, w podglądzie, w PDF ze slajdami i w PPTX. W widoku Teksty
+   bez kolorów ze slajdów (są przyciemnione do jasnego tła). Eksporty tekstowe (DOCX, TXT, śpiewniki) i pilot
+   dostają czysty tekst bez znaczników. Wyszukiwanie pomija nazwy stylów.
 
 **Nowość w 0.65.0 (wersja rozwojowa) – teksty w zestawie: tekst dnia do melodii i fragmenty tekstowe.**
 1. **Tekst dnia do standardowej melodii** (antyfona, psalm, aklamacja): w zakładce **Zestaw** zaznacz pieśń z melodią
@@ -573,7 +589,7 @@ Pole **„Słowa na dole”** włącza i wyłącza duże słowa bieżącej frazy
 Po rozpakowaniu w folderze są tylko programy do uruchamiania i ten folder `program`:
 
 ```
-LiberCanticorum_0.65.0/
+LiberCanticorum_0.65.1/
 ├── Liber Canticorum.bat       ← Windows (po 1. starcie obok pojawi się skrót z ikoną)
 ├── Liber Canticorum.desktop   ← Linux (ikona pojawi się po 1. starcie)
 ├── Liber Canticorum.command   ← macOS

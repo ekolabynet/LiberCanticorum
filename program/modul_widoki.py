@@ -10,6 +10,7 @@ Licencja: GPL-3.0-or-later.
 import html as H
 
 import modul_akordy as ak
+import modul_style as MS
 
 import os
 
@@ -866,10 +867,15 @@ def _with_picker(page, picker, right):
     lay.addWidget(sp)
 
 
+def _marks(text):
+    """Fragment wiersza → HTML ze stylami w tekście (kolory przyciemnione do jasnego tła widoku Teksty)."""
+    return MS.to_html(text, light_bg=True)
+
+
 class TextsPage(QWidget):
     """Przeglądanie tekstów pieśni – duże, czytelne litery; akordy na życzenie."""
 
-    def __init__(self, db, set_ids, on_slides, on_edit, parent=None):
+    def __init__(self, db, set_ids, on_slides, on_edit, parent=None, on_format=None):
         super().__init__(parent)
         self.db, self.sid, self.size, self.chords = db, None, 20, False
         self.picker = SongPicker(db, set_ids)
@@ -891,6 +897,12 @@ class TextsPage(QWidget):
         self.b_slides = QPushButton("🖥 Slajdy tej pieśni")
         self.b_slides.clicked.connect(lambda: self.sid and on_slides(self.sid))
         bar.addWidget(self.b_slides)
+        if on_format:                                  # style w tekście (akcent, tłumaczenie…) i twarde łamania „//”
+            self.b_fmt = QPushButton("🎨 Style w tekście")
+            self.b_fmt.setToolTip("Oznacz fragmenty stylami (akcent, uwaga, podtytuł, tłumaczenie, pogrubienie, "
+                                  "kursywa…) i wstaw twarde łamania wiersza „//” – z podglądem slajdów")
+            self.b_fmt.clicked.connect(lambda: self.sid and on_format(self.sid, self.render))
+            bar.addWidget(self.b_fmt)
         self.b_edit = QPushButton("✎ Edytuj")
         self.b_edit.clicked.connect(lambda: self.sid and on_edit(self.sid))
         bar.addWidget(self.b_edit)
@@ -931,9 +943,10 @@ class TextsPage(QWidget):
         out = [f"<h2 style='font-size:{int(z * 1.35)}px;margin-bottom:.4em'>{H.escape(s['title'])}</h2>"]
         if s.get('refren'):
             out.append(f"<p style='font-size:{z}px;font-style:italic'><b>Ref.:</b> "
-                       + "<br>".join(ak.lyric_line_html(l, tpl=ak.QT_TITLE) for l in s['refren'].splitlines()) + "</p>")
+                       + "<br>".join(ak.lyric_line_html(l, esc=_marks, tpl=ak.QT_TITLE) for l in s['refren'].splitlines())
+                       + "</p>")
         for v in [v for v in (s.get('zwrotki_raw') or '').split("\n\n") if v.strip()]:
-            out.append(f"<p style='font-size:{z}px'>" + "<br>".join(ak.lyric_line_html(l, tpl=ak.QT_TITLE)
+            out.append(f"<p style='font-size:{z}px'>" + "<br>".join(ak.lyric_line_html(l, esc=_marks, tpl=ak.QT_TITLE)
                                                                    for l in v.splitlines()) + "</p>")
         meta = " · ".join(x for x in (s.get('kategoria'), s.get('uwagi')) if x)
         if meta:
