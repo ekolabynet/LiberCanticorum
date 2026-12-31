@@ -11,9 +11,9 @@ android {
     defaultConfig {
         applicationId = "org.libercanticorum.app"
         minSdk = 26
-        targetSdk = 35
-        versionCode = 1
-        versionName = "0.1.0"
+        targetSdk = 34      // 35 wymusza rysowanie pod paskami systemu (Android 15) – na razie bez tego
+        versionCode = 2
+        versionName = "0.2.0"
     }
 
     buildTypes {
@@ -34,4 +34,7 @@ android {
 
 dependencies {
     implementation(project(":core"))
+    // Material 3 (wygląd) i AppCompat – biblioteki Google na licencji Apache 2.0, bez uprawnień i bez usług Google Play
+    implementation("com.google.android.material:material:1.12.0")
+    implementation("androidx.appcompat:appcompat:1.7.0")
 }

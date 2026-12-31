@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later
+     Material 3: kolory Liber Canticorum (pergamin, brąz, złoto jak w programie na komputerze; turkus – dodatkowy).
+     Wersja ciemna – values-night. Kolory z tapety telefonu (Material You) – do włączenia w ustawieniach. -->
+<resources>
+    <style name="Theme.LiberCanticorum" parent="Theme.Material3.DayNight">
+        <item name="colorPrimary">#7B5C1E</item>
+        <item name="colorOnPrimary">#FFFFFF</item>
+        <item name="colorPrimaryContainer">#FFDEA6</item>
+        <item name="colorOnPrimaryContainer">#271900</item>
+        <item name="colorSecondary">#6B5D46</item>
+        <item name="colorOnSecondary">#FFFFFF</item>
+        <item name="colorSecondaryContainer">#F4E0C2</item>
+        <item name="colorOnSecondaryContainer">#241A0A</item>
+        <item name="colorTertiary">#1F5E5B</item>
+        <item name="colorOnTertiary">#FFFFFF</item>
+        <item name="colorTertiaryContainer">#BCECE7</item>
+        <item name="colorOnTertiaryContainer">#00201E</item>
+        <item name="colorError">#BA1A1A</item>
+        <item name="colorOnError">#FFFFFF</item>
+        <item name="android:colorBackground">#FFF8F2</item>
+        <item name="colorOnBackground">#1F1B16</item>
+        <item name="colorSurface">#FFF8F2</item>
+        <item name="colorOnSurface">#1F1B16</item>
+        <item name="colorSurfaceVariant">#EEE0CF</item>
+        <item name="colorOnSurfaceVariant">#4E4539</item>
+        <item name="colorOutline">#807567</item>
+        <item name="android:statusBarColor">#F4ECE3</item>
+        <item name="android:windowLightStatusBar">true</item>
+    </style>
+
+    <!-- rodzaje przycisków Material 3 (nakładki motywu dla przycisków tworzonych w kodzie) -->
+    <style name="Przycisk.Tonalny" parent="">
+        <item name="materialButtonStyle">@style/Widget.Material3.Button.TonalButton</item>
+    </style>
+    <style name="Przycisk.Obrys" parent="">
+        <item name="materialButtonStyle">@style/Widget.Material3.Button.OutlinedButton</item>
+    </style>
+    <style name="Przycisk.Tekst" parent="">
+        <item name="materialButtonStyle">@style/Widget.Material3.Button.TextButton</item>
+    </style>
+
+    <!-- występ: pełny ekran, bez paska aplikacji -->
+    <style name="Theme.LiberCanticorum.Wystep" parent="Theme.LiberCanticorum">
+        <item name="windowActionBar">false</item>
+        <item name="windowNoTitle">true</item>
+        <item name="android:windowFullscreen">true</item>
+        <item name="android:windowBackground">@android:color/black</item>
+    </style>
+</resources>

@@ -15,16 +15,16 @@ import android.text.TextWatcher
 import android.view.View
 import android.view.ViewGroup
 import android.widget.BaseAdapter
-import android.widget.EditText
 import android.widget.LinearLayout
-import android.widget.ListView
+import com.google.android.material.textfield.TextInputEditText
+import com.google.android.material.textfield.TextInputLayout
 import org.libercanticorum.core.Paczka
 import org.libercanticorum.core.Piesn
 import org.libercanticorum.core.Szukaj
 import java.io.File
 
 /** Wszystkie pieśni z paczki (cała baza) – wyszukiwanie po tytule i słowach, bez polskich znaków. Organista. */
-class SzukajActivity : Activity() {
+class SzukajActivity : BazaActivity() {
     private lateinit var paczka: Paczka
     private lateinit var indeks: Szukaj.Indeks
     private var wyniki: List<Piesn> = emptyList()
@@ -56,13 +56,17 @@ class SzukajActivity : Activity() {
         paczka = try { Paczka(File(path)) } catch (e: Exception) { toastFinish(e.message); return }
         indeks = Szukaj.Indeks(paczka.songs)
         title = "Wszystkie pieśni"
-        val q = EditText(this).apply {
-            hint = "Szukaj: tytuł albo słowa (np. barka, zdrowas). Przytrzymaj pieśń – szukaj jej w MuseScore"
-            textSize = 19f
+        val pole = TextInputLayout(this).apply {
+            hint = "Szukaj: tytuł albo słowa"
+            helperText = "Bez polskich znaków też: „zdrowas badz”. Przytrzymaj pieśń – szukaj jej w MuseScore."
+            setStartIconDrawable(android.R.drawable.ic_menu_search)
+        }
+        val q = TextInputEditText(pole.context).apply {
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
             setSingleLine()
         }
-        val list = ListView(this)
+        pole.addView(q)
+        val list = lista()
         adapter = object : BaseAdapter() {
             override fun getCount() = wyniki.size
             override fun getItem(position: Int) = wyniki[position]
@@ -72,12 +76,12 @@ class SzukajActivity : Activity() {
                 val n = s.nuty().size
                 val opis = listOf(if (n > 0) "🎼 nuty" else "bez nut", if (s.midi().isNotEmpty()) "🎹 MIDI" else "",
                                   if (s.nagrania().isNotEmpty()) "🎧 nagrania" else "", s.zrodlo).filter { it.isNotBlank() }
-                return dwuwiersz(this@SzukajActivity, s.title, opis.joinToString(" · "))
+                return karta(s.title, opis.joinToString(" · "))
             }
         }
         list.adapter = adapter
         list.setOnItemClickListener { _, _, pos, _ ->
-            startActivity(Intent(this, WystepActivity::class.java).putExtra("paczka", path).putExtra("piesn", wyniki[pos].index))
+            startActivity(Intent(this, PiesnActivity::class.java).putExtra("paczka", path).putExtra("piesn", wyniki[pos].index))
         }
         list.setOnItemLongClickListener { _, _, pos, _ -> szukajWMuseScore(this, wyniki[pos].title); true }
         q.addTextChangedListener(object : TextWatcher {
@@ -87,9 +91,11 @@ class SzukajActivity : Activity() {
         })
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(16, 16, 16, 0)
+            setPadding(0, dp(context, 12), 0, 0)
         }
-        root.addView(q, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        root.addView(pole, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            setMargins(dp(this@SzukajActivity, 16), 0, dp(this@SzukajActivity, 16), dp(this@SzukajActivity, 4))
+        })
         root.addView(list, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
         setContentView(root)
         szukaj("")
@@ -108,7 +114,7 @@ class SzukajActivity : Activity() {
     private fun szukaj(t: String) {
         zapytanie = t
         wyniki = indeks.szukaj(t)
-        actionBar?.subtitle = "${wyniki.size} z ${paczka.songs.size}"
+        supportActionBar?.subtitle = "${wyniki.size} z ${paczka.songs.size}"
         adapter.notifyDataSetChanged()
     }
 

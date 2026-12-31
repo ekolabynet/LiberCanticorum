@@ -1,10 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package org.libercanticorum.app
 
-import android.app.Activity
-import android.app.AlertDialog
 import android.content.Intent
-import android.graphics.Typeface
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -14,18 +11,23 @@ import android.view.MenuItem
 import android.view.View
 import android.view.ViewGroup
 import android.widget.BaseAdapter
+import android.widget.GridLayout
 import android.widget.LinearLayout
 import android.widget.ListView
-import android.widget.TextView
 import android.widget.Toast
+import androidx.activity.result.contract.ActivityResultContracts
+import com.google.android.material.card.MaterialCardView
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import com.google.android.material.R as MR
 import org.libercanticorum.core.Paczka
 import java.io.File
 
 /**
- * Biblioteka: wczytane paczki – występy (zestawy) i „Wszystkie pieśni” z wyszukiwaniem (organista).
- * Paczkę otwiera się z innej aplikacji („Otwórz w…” / „Udostępnij”) albo przyciskiem „Otwórz paczkę”.
+ * Ekran startowy: kafelki (ostatni występ, szukaj pieśni, otwórz paczkę, ustawienia) i lista występów z paczek.
+ * Paczkę otwiera się z innej aplikacji („Otwórz w…” / „Udostępnij”) albo kafelkiem „Otwórz paczkę”.
  */
-class MainActivity : Activity() {
+class MainActivity : BazaActivity() {
+    override val wstecz = false
     private lateinit var bib: Biblioteka
     private lateinit var list: ListView
     private val rows = ArrayList<Wiersz>()
@@ -33,32 +35,80 @@ class MainActivity : Activity() {
     /** Wiersz listy: nagłówek paczki albo pozycja (zestaw / wszystkie pieśni). zestaw = -1 → wszystkie pieśni. */
     private data class Wiersz(val tytul: String, val opis: String, val plik: File?, val zestaw: Int, val naglowek: Boolean = false)
 
-    companion object {
-        private const val OPEN = 1
-    }
+    private val wybierz = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> if (uri != null) wczytaj(uri) }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         bib = Biblioteka(this)
-        list = ListView(this)
+        list = lista()
         list.adapter = Adapter()
-        val empty = TextView(this).apply {
-            text = "Nie ma jeszcze żadnej paczki.\n\nNa komputerze w Liber Canticorum: Plik → „📱 Paczka na telefon” " +
-                "(występ) albo „📱 Cała baza na telefon”. Plik przenieś na telefon (Dysk Google, mail, komunikator, " +
-                "kabel USB) i otwórz go w tej aplikacji – albo kliknij „Otwórz paczkę” u góry."
-            textSize = 17f
-            setPadding(48, 48, 48, 48)
+        list.addHeaderView(kafelki(), null, false)
+        val empty = tekst("Nie ma jeszcze żadnej paczki.\n\nNa komputerze w Liber Canticorum: Plik → „📱 Paczka na telefon” " +
+            "(występ) albo „📱 Cała baza na telefon”. Plik przenieś na telefon (Dysk Google, mail, komunikator, " +
+            "kabel USB) i otwórz go w tej aplikacji – albo dotknij „Otwórz paczkę”.",
+            MR.style.TextAppearance_Material3_BodyLarge, MR.attr.colorOnSurfaceVariant).apply {
+            setPadding(dp(context, 28), dp(context, 12), dp(context, 28), dp(context, 12))
             gravity = Gravity.CENTER_HORIZONTAL
+            visibility = View.GONE
         }
-        val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        root.addView(empty, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-        root.addView(list, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
-        list.emptyView = empty
-        setContentView(root)
-        list.setOnItemClickListener { _, _, pos, _ -> otworz(rows[pos]) }
-        list.setOnItemLongClickListener { _, _, pos, _ -> usun(rows[pos]); true }
+        list.addFooterView(empty, null, false)
+        setContentView(list)
+        list.setOnItemClickListener { _, _, pos, _ -> rows.getOrNull(pos - list.headerViewsCount)?.let { otworz(it) } }
+        list.setOnItemLongClickListener { _, _, pos, _ -> rows.getOrNull(pos - list.headerViewsCount)?.let { usun(it) }; true }
+        this.empty = empty
         odswiez()
         obsluz(intent)
+    }
+
+    private var empty: View? = null
+
+    /** Kafelki: najczęstsze czynności na wierzchu (organista: szukanie pieśni; zespół: występ). */
+    private fun kafelki(): View {
+        val g = GridLayout(this).apply {
+            columnCount = 2
+            setPadding(dp(context, 12), dp(context, 12), dp(context, 12), dp(context, 4))
+        }
+        fun kafel(ikona: String, t: String, opis: String, akcja: () -> Unit) {
+            val card = MaterialCardView(this, null, MR.attr.materialCardViewElevatedStyle).apply {
+                isClickable = true
+                isFocusable = true
+                setOnClickListener { akcja() }
+            }
+            val l = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(context, 16), dp(context, 14), dp(context, 16), dp(context, 14))
+            }
+            l.addView(tekst(ikona, MR.style.TextAppearance_Material3_HeadlineSmall))
+            l.addView(tekst(t, MR.style.TextAppearance_Material3_TitleMedium))
+            l.addView(tekst(opis, MR.style.TextAppearance_Material3_BodySmall, MR.attr.colorOnSurfaceVariant))
+            card.addView(l)
+            g.addView(card, GridLayout.LayoutParams(GridLayout.spec(GridLayout.UNDEFINED), GridLayout.spec(GridLayout.UNDEFINED, 1f)).apply {
+                width = 0
+                setMargins(dp(this@MainActivity, 6), dp(this@MainActivity, 6), dp(this@MainActivity, 6), dp(this@MainActivity, 6))
+            })
+        }
+        kafel("🎵", "Ostatni występ", "nuty na cały ekran") { ostatniWystep() }
+        kafel("🔎", "Szukaj pieśni", "w całej bazie") { szukajWBazie() }
+        kafel("📂", "Otwórz paczkę", "plik .lcpak z telefonu") { otworzPaczke() }
+        kafel("⚙", "Ustawienia", "nuty, pedał, wygląd") { startActivity(Intent(this, UstawieniaActivity::class.java)) }
+        return g
+    }
+
+    private fun otworzPaczke() = wybierz.launch(arrayOf("*/*"))
+
+    /** Najnowszy występ z listy. */
+    private fun ostatniWystep() {
+        val w = rows.firstOrNull { it.zestaw >= 0 }
+        if (w == null) Toast.makeText(this, "Nie ma jeszcze żadnego występu – otwórz paczkę.", Toast.LENGTH_LONG).show()
+        else startActivity(Intent(this, WystepActivity::class.java).putExtra("paczka", w.plik!!.absolutePath).putExtra("zestaw", w.zestaw))
+    }
+
+    /** Wyszukiwanie w całej bazie (paczka „baza”), a gdy jej nie ma – w najnowszej paczce. */
+    private fun szukajWBazie() {
+        val f = bib.paczki().firstOrNull { f -> runCatching { Paczka(f).use { it.rodzaj } }.getOrNull() == "baza" }
+            ?: bib.paczki().firstOrNull()
+        if (f == null) Toast.makeText(this, "Nie ma jeszcze żadnej paczki – otwórz paczkę albo całą bazę.", Toast.LENGTH_LONG).show()
+        else startActivity(Intent(this, SzukajActivity::class.java).putExtra("paczka", f.absolutePath))
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -67,18 +117,19 @@ class MainActivity : Activity() {
     }
 
     override fun onCreateOptionsMenu(menu: Menu): Boolean {
-        menu.add(0, 1, 0, "Otwórz paczkę").setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS)
-        menu.add(0, 2, 1, "O aplikacji")
+        menu.add(0, 1, 0, "Otwórz paczkę")
+        menu.add(0, 3, 1, "Szukaj pieśni")
+        menu.add(0, 4, 2, "Ustawienia")
+        menu.add(0, 2, 3, "O aplikacji")
         return true
     }
 
     override fun onOptionsItemSelected(item: MenuItem): Boolean {
         when (item.itemId) {
-            1 -> startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
-                addCategory(Intent.CATEGORY_OPENABLE)
-                type = "*/*"
-            }, OPEN)
-            2 -> AlertDialog.Builder(this).setTitle("Liber Canticorum").setMessage(
+            1 -> otworzPaczke()
+            3 -> szukajWBazie()
+            4 -> startActivity(Intent(this, UstawieniaActivity::class.java))
+            2 -> MaterialAlertDialogBuilder(this).setTitle("Liber Canticorum").setMessage(
                 "Wolny śpiewnik dla wspólnot – na telefon i tablet organisty i chórzysty.\n\n" +
                     "Wersja ${packageManager.getPackageInfo(packageName, 0).versionName}. Licencja GPL-3.0.\n\n" +
                     "Aplikacja nie ma żadnych uprawnień: widzi tylko paczki, które sam otworzysz. Nuty i nagrania " +
@@ -87,12 +138,6 @@ class MainActivity : Activity() {
             else -> return super.onOptionsItemSelected(item)
         }
         return true
-    }
-
-    @Deprecated("Activity API")
-    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
-        super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode == OPEN && resultCode == RESULT_OK) data?.data?.let { wczytaj(it) }
     }
 
     private fun obsluz(i: Intent?) {
@@ -114,7 +159,7 @@ class MainActivity : Activity() {
         else i.getParcelableExtra(Intent.EXTRA_STREAM)
 
     private fun wczytaj(uri: Uri) {
-        val dlg = AlertDialog.Builder(this).setMessage("Wczytuję paczkę…").setCancelable(false).show()
+        val dlg = MaterialAlertDialogBuilder(this).setMessage("Wczytuję paczkę…").setCancelable(false).show()
         Thread {
             val res = runCatching { bib.importuj(contentResolver, uri) }
             runOnUiThread {
@@ -123,7 +168,7 @@ class MainActivity : Activity() {
                     Toast.makeText(this, opis, Toast.LENGTH_LONG).show()
                     odswiez()
                 }.onFailure { e ->
-                    AlertDialog.Builder(this).setTitle("Nie udało się wczytać")
+                    MaterialAlertDialogBuilder(this).setTitle("Nie udało się wczytać")
                         .setMessage(e.message ?: e.toString()).setPositiveButton("OK", null).show()
                 }
             }
@@ -137,17 +182,19 @@ class MainActivity : Activity() {
                 Paczka(f).use { p ->
                     val baza = p.rodzaj == "baza"
                     val kiedy = p.created.take(16).replace('T', ' ')
-                    rows += Wiersz(if (baza) "📚 Cała baza" else "🎵 Paczka", "${p.program} · $kiedy", f, -2, naglowek = true)
-                    rows += Wiersz("🔎 Wszystkie pieśni", "${p.songs.size} – szukaj po tytule i słowach", f, -1)
-                    p.zestawy.forEachIndexed { i, z ->
-                        rows += Wiersz(z.nazwa, listOf(z.data, "${z.liczbaPiesni} pieśni").filter { it.isNotBlank() }.joinToString(" · "), f, i)
+                    rows += Wiersz((if (baza) "Cała baza" else "Paczka na występ") + " · $kiedy", "", f, -2, naglowek = true)
+                    p.zestawy.withIndex().sortedByDescending { it.value.data }.forEach { (i, z) ->
+                        rows += Wiersz("🎵 " + z.nazwa, listOf(z.data, "${z.liczbaPiesni} pieśni").filter { it.isNotBlank() }.joinToString(" · "), f, i)
                     }
+                    rows += Wiersz("🔎 Wszystkie pieśni", "${p.songs.size} – szukaj po tytule i słowach", f, -1)
                 }
             } catch (e: Exception) {
-                rows += Wiersz("⚠ Uszkodzona paczka", e.message ?: "", f, -2, naglowek = true)
+                rows += Wiersz("⚠ Uszkodzona paczka – przytrzymaj, żeby usunąć", e.message ?: "", f, -2, naglowek = true)
             }
         }
-        (list.adapter as BaseAdapter).notifyDataSetChanged()
+        empty?.visibility = if (rows.isEmpty()) View.VISIBLE else View.GONE
+        (list.adapter as? BaseAdapter)?.notifyDataSetChanged()
+        ((list.adapter as? android.widget.HeaderViewListAdapter)?.wrappedAdapter as? BaseAdapter)?.notifyDataSetChanged()
     }
 
     private fun otworz(w: Wiersz) {
@@ -161,7 +208,7 @@ class MainActivity : Activity() {
 
     private fun usun(w: Wiersz) {
         val f = w.plik ?: return
-        AlertDialog.Builder(this).setTitle("Usunąć paczkę z telefonu?")
+        MaterialAlertDialogBuilder(this).setTitle("Usunąć paczkę z telefonu?")
             .setMessage("Paczka zniknie z tej aplikacji (razem ze wszystkimi występami w niej). Na komputerze nic się nie zmieni.")
             .setPositiveButton("Usuń") { _, _ -> bib.usun(f); odswiez() }
             .setNegativeButton("Anuluj", null).show()
@@ -171,35 +218,10 @@ class MainActivity : Activity() {
         override fun getCount() = rows.size
         override fun getItem(position: Int) = rows[position]
         override fun getItemId(position: Int) = position.toLong()
-        override fun isEnabled(position: Int) = !rows[position].naglowek
+        override fun isEnabled(position: Int) = !rows[position].naglowek || rows[position].tytul.startsWith("⚠")
         override fun getView(position: Int, convertView: View?, parent: ViewGroup?): View {
             val w = rows[position]
-            return dwuwiersz(this@MainActivity, w.tytul, w.opis, naglowek = w.naglowek)
+            return karta(w.tytul, w.opis, naglowek = w.naglowek)
         }
     }
-}
-
-/** Wiersz listy: tytuł i opis pod spodem (bez plików układu – mniej miejsca na pomyłki). */
-fun dwuwiersz(a: Activity, tytul: String, opis: String, naglowek: Boolean = false, kursywa: Boolean = false): View {
-    val l = LinearLayout(a).apply {
-        orientation = LinearLayout.VERTICAL
-        setPadding(40, if (naglowek) 36 else 24, 40, 24)
-        if (naglowek) setBackgroundColor(0xFFEDE6D8.toInt())
-    }
-    l.addView(TextView(a).apply {
-        text = tytul
-        textSize = if (naglowek) 15f else 19f
-        setTypeface(null, when {
-            naglowek -> Typeface.BOLD
-            kursywa -> Typeface.ITALIC
-            else -> Typeface.NORMAL
-        })
-        setTextColor(if (naglowek) 0xFF6B5B45.toInt() else 0xFF222222.toInt())
-    })
-    if (opis.isNotBlank()) l.addView(TextView(a).apply {
-        text = opis
-        textSize = 14f
-        setTextColor(0xFF7A6A55.toInt())
-    })
-    return l
 }

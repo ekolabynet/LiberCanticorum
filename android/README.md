@@ -3,6 +3,21 @@
 Telefon i tablet **organisty i chórzysty**: ta sama baza co w programie na komputerze, tylko z interfejsem do grania
 i nauki. Działa bez internetu.
 
+## Wersja 0.2.0: Material 3, menu i okna, powiększanie nut
+
+- **Wygląd Material 3:** kolory Liber Canticorum (pergamin, brąz, złoto; turkus jako dodatkowy), wersja ciemna razem
+  z ciemnym motywem telefonu. W ustawieniach można włączyć kolory z tapety telefonu (Material You, Android 12+).
+- **Ekran startowy:** kafelki – Ostatni występ, Szukaj pieśni, Otwórz paczkę, Ustawienia; pod nimi występy z paczek.
+- **Okna:**
+  - zestaw – menu ▶ Występ i 📄 Plan;
+  - okno pieśni – nuty, odsłuch MIDI i nagrań, tekst dnia, fragmenty, tekst, szukanie w MuseScore;
+  - plan występu – teksty i uwagi, z tekstami pieśni do pokazania na życzenie;
+  - ustawienia.
+- **Nuty:**
+  - pasek przycisków: ⏮ ◀ 📋 🔍 ▶ ⏭ ⋮;
+  - powiększanie dwoma palcami, przesuwanie palcem, dwuklik zmienia dopasowanie;
+  - przy dopasowaniu do szerokości „dalej” najpierw przewija stronę w dół – wygodne dla pedału.
+
 ## Krok 1 (wersja 0.1.0): nuty na występ i cała baza dla organisty
 
 - **Biblioteka paczek.** Na komputerze w Liber Canticorum (od 0.65.2):
@@ -56,12 +71,12 @@ APK: `android/app/build/outputs/apk/debug/app-debug.apk`.
 
 - `core/` – rdzeń w czystym Kotlinie, bez Androida: paczka `.lcpak` (sumy SHA-256, limity rozmiaru, tylko pliki
   wymienione w manifeście), zestawy, teksty (znaczniki stylów z programu), wyszukiwanie. Testy: `./gradlew :core:test`.
-- `app/` – ekrany Androida na samych wbudowanych bibliotekach systemu (bez AndroidX i bez usług Google):
-  biblioteka, zestaw, wyszukiwanie, występ (PdfRenderer).
+- `app/` – ekrany Androida: Material 3 (biblioteka Material Components i AppCompat, Apache 2.0) – bez usług
+  Google Play i bez uprawnień; nuty przez wbudowany PdfRenderer, odsłuch przez wbudowany MediaPlayer.
 
 ## Plan kolejnych kroków
 
-1. ✅ Nuty na występ, cała baza, wyszukiwanie.
+1. ✅ Nuty na występ, cała baza, wyszukiwanie; ✅ Material 3, okna, powiększanie nut (0.2.0).
 2. Teksty i plan występu ze stylami (akcent, tłumaczenie…), uwagi dla muzyków, dwie strony obok siebie na tablecie.
 3. Nauka głosów z MIDI: mój głos głośniej, sam albo bez mojego; tempo; pętla fragmentu.
 4. Nagrania (MP3 głosów i wykonań) z tempem i pętlą.

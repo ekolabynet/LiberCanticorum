@@ -1,6 +1,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Liber Canticorum na Androida: testy rdzenia i APK (wersja testowa, podpisana kluczem debug z serwera GitHub).
+# Liber Canticorum na Androida: testy rdzenia i APK (wersja testowa).
 # APK: zakładka Actions → najnowsze „Android APK” → Artifacts → LiberCanticorum-android.
+# Klucz podpisu (debug) jest przechowywany w pamięci podręcznej GitHuba, żeby kolejne wersje instalowały się
+# na poprzednią bez odinstalowywania (dopóki pamięć podręczna istnieje – GitHub usuwa ją po 7 dniach bez budowania).
 name: Android APK
 
 on:
@@ -21,22 +23,33 @@ jobs:
         working-directory: android
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: "17"
       - uses: gradle/actions/setup-gradle@v4
+      - name: Stały klucz podpisu wersji testowej
+        uses: actions/cache@v4
+        with:
+          path: ~/.android/debug.keystore
+          key: liber-canticorum-debug-keystore-v1
       - name: Testy rdzenia (paczka, zestaw, wyszukiwanie)
-        run: ./gradlew --no-daemon :core:test
+        run: |
+          set -o pipefail
+          ./gradlew --no-daemon :core:test 2>&1 | tee ../test.log
       - name: APK
-        run: ./gradlew --no-daemon :app:assembleDebug
+        run: |
+          set -o pipefail
+          ./gradlew --no-daemon :app:assembleDebug 2>&1 | tee ../build.log
+      - name: Błędy jako komunikaty (widoczne w podsumowaniu)
+        if: failure()
+        working-directory: .
+        run: |
+          cat test.log build.log 2>/dev/null | grep -E "^e: |^w: .*error|error:|FAILED|What went wrong|AAPT|Unresolved|> " | grep -v "^> Task" | head -40 | while IFS= read -r l; do
+            echo "::error::${l//%/%25}"
+          done
       - uses: actions/upload-artifact@v4
         with:
           name: LiberCanticorum-android
           path: android/app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
-      - uses: actions/upload-artifact@v4
-        if: failure()
-        with:
-          name: raporty-testow
-          path: android/core/build/reports/tests/

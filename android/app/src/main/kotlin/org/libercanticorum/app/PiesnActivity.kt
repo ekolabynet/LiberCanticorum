@@ -1,0 +1,186 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+package org.libercanticorum.app
+
+import android.content.Intent
+import android.graphics.Typeface
+import android.media.MediaPlayer
+import android.os.Bundle
+import android.text.SpannableStringBuilder
+import android.text.Spanned
+import android.text.style.StyleSpan
+import android.view.Menu
+import android.view.MenuItem
+import android.view.ViewGroup
+import android.widget.LinearLayout
+import com.google.android.material.button.MaterialButton
+import com.google.android.material.card.MaterialCardView
+import com.google.android.material.R as MR
+import android.widget.ScrollView
+import android.widget.TextView
+import android.widget.Toast
+import org.libercanticorum.core.Blok
+import org.libercanticorum.core.Paczka
+import org.libercanticorum.core.Piesn
+import org.libercanticorum.core.Pozycja
+import org.libercanticorum.core.Ref
+import org.libercanticorum.core.Teksty
+import java.io.File
+
+/**
+ * Okno pieśni: nuty (na cały ekran), odsłuch MIDI i nagrań, tekst pieśni, a w zestawie – uwagi, tekst dnia
+ * i fragmenty przy pieśni. Odtwarzanie wbudowanym odtwarzaczem Androida (MIDI też), bez internetu.
+ */
+class PiesnActivity : BazaActivity() {
+    private lateinit var paczka: Paczka
+    private lateinit var piesn: Piesn
+    private var poz: Pozycja? = null
+    private var player: MediaPlayer? = null
+    private var grajacy: MaterialButton? = null
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        val path = intent.getStringExtra("paczka") ?: return finish()
+        paczka = try { Paczka(File(path)) } catch (e: Exception) { toastFinish(e.message); return }
+        piesn = paczka.songs.getOrNull(intent.getIntExtra("piesn", -1)) ?: return toastFinish("Brak pieśni w paczce.")
+        val zi = intent.getIntExtra("zestaw", -1)
+        poz = paczka.zestawy.getOrNull(zi)?.pozycje?.getOrNull(intent.getIntExtra("poz", -1))
+        title = piesn.title
+        supportActionBar?.subtitle = listOfNotNull(poz?.czesc?.ifBlank { null }, piesn.zrodlo.ifBlank { null }).joinToString(" · ")
+
+        val l = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(context, 16), dp(context, 4), dp(context, 16), dp(context, 32))
+        }
+        fun naglowek(t: String) = l.addView(this.naglowek(t))
+        fun przycisk(t: String, rodzaj: String = "tonalny", akcja: (MaterialButton) -> Unit): MaterialButton =
+            this.przycisk(t, rodzaj, akcja).also { l.addView(it, LinearLayout.LayoutParams(-1, -2)) }
+        /** Tekst na karcie (tekst dnia, fragmenty, tekst pieśni). */
+        fun karta(t: CharSequence, wielkosc: Float) {
+            val c = MaterialCardView(this, null, MR.attr.materialCardViewOutlinedStyle)
+            c.addView(TextView(this).apply {
+                text = t
+                textSize = wielkosc
+                setTextColor(kolor(MR.attr.colorOnSurface))
+                setLineSpacing(0f, 1.1f)
+                setPadding(dp(context, 16), dp(context, 12), dp(context, 16), dp(context, 12))
+                setTextIsSelectable(true)
+            })
+            l.addView(c, LinearLayout.LayoutParams(-1, -2))
+        }
+
+        val nuty = piesn.nuty()
+        naglowek("Nuty")
+        if (nuty.isEmpty()) l.addView(tekst("W paczce nie ma nut tej pieśni.", MR.style.TextAppearance_Material3_BodyLarge, MR.attr.colorOnSurfaceVariant))
+        else {
+            przycisk("🎼  Nuty na cały ekran" + if (nuty.size > 1) " (${nuty.size} pliki)" else "", "wypelniony") { _ ->
+                val i = Intent(this, WystepActivity::class.java).putExtra("paczka", path)
+                val p = poz
+                if (p != null && zi >= 0) i.putExtra("zestaw", zi).putExtra("start", intent.getIntExtra("poz", 0))
+                else i.putExtra("piesn", piesn.index)
+                startActivity(i)
+            }
+        }
+
+        val midi = piesn.midi()
+        val nagrania = piesn.nagrania()
+        if (midi.isNotEmpty() || nagrania.isNotEmpty()) {
+            naglowek("Odsłuch")
+            midi.forEach { (nazwa, ref) -> przycisk("▶  🎹 $nazwa") { b -> graj(b, ref, nazwa) } }
+            nagrania.forEach { (nazwa, ref) -> przycisk("▶  🎧 $nazwa") { b -> graj(b, ref, nazwa) } }
+            l.addView(tekst("Nauka głosów (mój głos głośniej, tempo, pętla) – w kolejnej wersji.",
+                MR.style.TextAppearance_Material3_BodySmall, MR.attr.colorOnSurfaceVariant))
+        }
+
+        poz?.let { p ->
+            if (p.opis().isNotBlank()) {
+                naglowek("Uwagi na ten występ")
+                l.addView(tekst(p.opis(), MR.style.TextAppearance_Material3_BodyLarge))
+            }
+            p.dzien?.let { d ->
+                naglowek("📜 Tekst dnia")
+                karta(bloki(d.tytul, Teksty.tekstDnia(d, piesn.title)), Ustawienia.tekst(this))
+            }
+            p.fragmenty.forEach { f ->
+                naglowek(f.label())
+                karta(Teksty.plain(f.tekst), Ustawienia.tekst(this))
+            }
+        }
+
+        val slowa = Teksty.piesn(piesn)
+        if (slowa.isNotEmpty()) {
+            naglowek("Tekst")
+            karta(bloki("", slowa), Ustawienia.tekst(this))
+        }
+        if (piesn.uwagi.isNotBlank()) {
+            naglowek("Uwagi do pieśni")
+            l.addView(tekst(piesn.uwagi, MR.style.TextAppearance_Material3_BodyMedium, MR.attr.colorOnSurfaceVariant))
+        }
+        setContentView(ScrollView(this).apply { addView(l, ViewGroup.LayoutParams(-1, -2)) })
+    }
+
+    private fun bloki(tytul: String, b: List<Blok>): CharSequence {
+        val sb = SpannableStringBuilder()
+        if (tytul.isNotBlank()) { val a = sb.length; sb.append(tytul + "\n\n"); sb.setSpan(StyleSpan(Typeface.BOLD), a, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE) }
+        for (x in b) {
+            if (x.etykieta.isNotBlank()) { val a = sb.length; sb.append(x.etykieta + " "); sb.setSpan(StyleSpan(Typeface.BOLD), a, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE) }
+            val a = sb.length
+            sb.append(x.wiersze.joinToString("\n"))
+            if (x.refren) sb.setSpan(StyleSpan(Typeface.ITALIC), a, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            sb.append("\n\n")
+        }
+        return sb
+    }
+
+    /** Odtwarzanie / zatrzymanie pliku MIDI albo nagrania (jeden naraz). */
+    private fun graj(b: MaterialButton, ref: Ref, nazwa: String) {
+        val byl = grajacy
+        stop()
+        if (byl == b) return
+        try {
+            val f = Biblioteka(this).plik(paczka, ref, nazwa.substringAfterLast('.', "bin"))
+            val mp = MediaPlayer()
+            mp.setDataSource(f.absolutePath)
+            mp.setOnCompletionListener { stop() }
+            mp.prepare()
+            mp.start()
+            player = mp
+            grajacy = b
+            b.text = b.text.toString().replaceFirst("▶", "⏸")
+        } catch (e: Exception) {
+            Toast.makeText(this, "Nie można odtworzyć: ${e.message}", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun stop() {
+        player?.let { runCatching { it.stop() }; it.release() }
+        player = null
+        grajacy?.let { it.text = it.text.toString().replaceFirst("⏸", "▶") }
+        grajacy = null
+    }
+
+    override fun onCreateOptionsMenu(menu: Menu): Boolean {
+        menu.add(0, 1, 0, "Szukaj w MuseScore")
+        menu.add(0, 2, 1, "Ustawienia")
+        return true
+    }
+
+    override fun onOptionsItemSelected(item: MenuItem): Boolean {
+        when (item.itemId) {
+            1 -> SzukajActivity.szukajWMuseScore(this, piesn.title)
+            2 -> startActivity(Intent(this, UstawieniaActivity::class.java))
+            else -> return super.onOptionsItemSelected(item)
+        }
+        return true
+    }
+
+    override fun onPause() {
+        stop()
+        super.onPause()
+    }
+
+    override fun onDestroy() {
+        stop()
+        if (::paczka.isInitialized) paczka.close()
+        super.onDestroy()
+    }
+}

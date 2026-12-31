@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- SPDX-License-Identifier: GPL-3.0-or-later
-     Liber Canticorum na Androida – krok 1: biblioteka paczek, zestawy, nuty na występ.
+     Liber Canticorum na Androida: biblioteka paczek, zestawy, okno pieśni, plan, nuty na występ.
      Bez żadnych uprawnień: aplikacja widzi tylko pliki, które sam jej otworzysz („Otwórz w…”, wybór pliku).
      Kopia zapasowa wyłączona – nuty i nagrania (prawa autorskie) nie trafiają do kopii w chmurze. -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
@@ -11,7 +11,7 @@
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
         android:supportsRtl="true"
-        android:theme="@android:style/Theme.Material.Light.DarkActionBar">
+        android:theme="@style/Theme.LiberCanticorum">
 
         <activity
             android:name=".MainActivity"
@@ -52,9 +52,21 @@
             android:windowSoftInputMode="stateVisible|adjustResize" />
 
         <activity
+            android:name=".PiesnActivity"
+            android:exported="false" />
+
+        <activity
+            android:name=".PlanActivity"
+            android:exported="false" />
+
+        <activity
+            android:name=".UstawieniaActivity"
+            android:exported="false" />
+
+        <activity
             android:name=".WystepActivity"
             android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|keyboard|navigation"
             android:exported="false"
-            android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen" />
+            android:theme="@style/Theme.LiberCanticorum.Wystep" />
     </application>
 </manifest>

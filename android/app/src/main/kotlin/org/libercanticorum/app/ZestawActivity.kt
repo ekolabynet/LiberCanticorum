@@ -1,15 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package org.libercanticorum.app
 
-import android.app.Activity
-import android.app.AlertDialog
 import android.content.Intent
 import android.os.Bundle
+import android.view.Menu
+import android.view.MenuItem
 import android.view.View
 import android.view.ViewGroup
 import android.widget.BaseAdapter
-import android.widget.Button
-import android.widget.ListView
+import android.widget.FrameLayout
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import org.libercanticorum.core.Material
 import org.libercanticorum.core.Paczka
 import org.libercanticorum.core.Wystep
@@ -17,7 +17,7 @@ import org.libercanticorum.core.Zestaw
 import java.io.File
 
 /** Zestaw (występ) w kolejności: części, pieśni z uwagami, fragmenty tekstowe. Dotknięcie pieśni – nuty od niej. */
-class ZestawActivity : Activity() {
+class ZestawActivity : BazaActivity() {
     private lateinit var paczka: Paczka
     private lateinit var zestaw: Zestaw
     private val rows = ArrayList<Pair<String, Int>>()     // (nagłówek części, -1) albo ("", numer pozycji)
@@ -28,20 +28,24 @@ class ZestawActivity : Activity() {
         paczka = try { Paczka(File(path)) } catch (e: Exception) { toastFinish(e.message); return }
         zestaw = paczka.zestawy.getOrNull(intent.getIntExtra("zestaw", 0)) ?: paczka.wszystkie()
         title = zestaw.nazwa
-        actionBar?.subtitle = listOf(zestaw.data, "${zestaw.liczbaPiesni} pieśni").filter { it.isNotBlank() }.joinToString(" · ")
+        supportActionBar?.subtitle = listOf(zestaw.data, "${zestaw.liczbaPiesni} pieśni").filter { it.isNotBlank() }.joinToString(" · ")
         var last = ""
         zestaw.pozycje.forEachIndexed { i, p ->
             if (p.czesc.isNotBlank() && p.czesc != last) rows += p.czesc to -1
             last = p.czesc
             rows += "" to i
         }
-        val list = ListView(this)
-        val start = Button(this).apply {
-            text = "▶  Występ od początku – nuty na cały ekran"
-            textSize = 18f
-            setOnClickListener { wystep(0) }
+        val list = lista()
+        val start = FrameLayout(this).apply {
+            setPadding(dp(context, 16), dp(context, 12), dp(context, 16), dp(context, 4))
+            addView(przycisk("▶  Występ – nuty na cały ekran") { wystep(0) }, FrameLayout.LayoutParams(-1, -2))
         }
         list.addHeaderView(start, null, false)
+        list.addHeaderView(tekst("Pieśń: dotknij – okno pieśni, przytrzymaj – nuty od niej.",
+            com.google.android.material.R.style.TextAppearance_Material3_BodySmall,
+            com.google.android.material.R.attr.colorOnSurfaceVariant).apply {
+            setPadding(dp(context, 20), 0, dp(context, 20), dp(context, 4))
+        }, null, false)
         list.adapter = Adapter()
         list.setOnItemClickListener { _, _, pos, _ ->
             val (_, i) = rows.getOrNull(pos - list.headerViewsCount) ?: return@setOnItemClickListener
@@ -49,9 +53,15 @@ class ZestawActivity : Activity() {
             val poz = zestaw.pozycje[i]
             val f = poz.fragment
             if (f != null && poz.piesn == null) {
-                AlertDialog.Builder(this).setTitle(f.label()).setMessage(org.libercanticorum.core.Teksty.plain(f.tekst))
+                MaterialAlertDialogBuilder(this).setTitle(f.label()).setMessage(org.libercanticorum.core.Teksty.plain(f.tekst))
                     .setPositiveButton("OK", null).setNeutralButton("Pokaż w występie") { _, _ -> wystep(i) }.show()
-            } else wystep(i)
+            } else startActivity(Intent(this, PiesnActivity::class.java).putExtra("paczka", paczka.file.absolutePath)
+                .putExtra("piesn", poz.piesn).putExtra("zestaw", intent.getIntExtra("zestaw", 0)).putExtra("poz", i))
+        }
+        list.setOnItemLongClickListener { _, _, pos, _ ->
+            val i = rows.getOrNull(pos - list.headerViewsCount)?.second ?: -1
+            if (i >= 0) wystep(i)
+            i >= 0
         }
         setContentView(list)
     }
@@ -59,6 +69,24 @@ class ZestawActivity : Activity() {
     private fun wystep(i: Int) {
         startActivity(Intent(this, WystepActivity::class.java).putExtra("paczka", paczka.file.absolutePath)
             .putExtra("zestaw", intent.getIntExtra("zestaw", 0)).putExtra("start", i))
+    }
+
+    override fun onCreateOptionsMenu(menu: Menu): Boolean {
+        menu.add(0, 1, 0, "▶ Występ").setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS)
+        menu.add(0, 2, 1, "📄 Plan").setShowAsAction(MenuItem.SHOW_AS_ACTION_IF_ROOM)
+        menu.add(0, 3, 2, "Ustawienia")
+        return true
+    }
+
+    override fun onOptionsItemSelected(item: MenuItem): Boolean {
+        when (item.itemId) {
+            1 -> wystep(0)
+            2 -> startActivity(Intent(this, PlanActivity::class.java).putExtra("paczka", paczka.file.absolutePath)
+                .putExtra("zestaw", intent.getIntExtra("zestaw", 0)))
+            3 -> startActivity(Intent(this, UstawieniaActivity::class.java))
+            else -> return super.onOptionsItemSelected(item)
+        }
+        return true
     }
 
     override fun onDestroy() {
@@ -73,7 +101,7 @@ class ZestawActivity : Activity() {
         override fun isEnabled(position: Int) = rows[position].second >= 0
         override fun getView(position: Int, convertView: View?, parent: ViewGroup?): View {
             val (czesc, i) = rows[position]
-            if (i < 0) return dwuwiersz(this@ZestawActivity, czesc, "", naglowek = true)
+            if (i < 0) return karta(czesc, "", naglowek = true)
             val poz = zestaw.pozycje[i]
             val mats = Wystep.materialy(paczka, poz)
             val znaki = buildList {
@@ -84,12 +112,8 @@ class ZestawActivity : Activity() {
             }.joinToString(" · ")
             val opis = if (poz.fragment != null && poz.piesn == null)
                 org.libercanticorum.core.Teksty.plain(poz.fragment!!.tekst).replace('\n', ' ').take(120) else znaki
-            return dwuwiersz(this@ZestawActivity, Wystep.tytul(paczka, poz), opis, kursywa = poz.piesn == null)
+            return karta(Wystep.tytul(paczka, poz), opis, kursywa = poz.piesn == null)
         }
     }
 }
 
-fun Activity.toastFinish(msg: String?) {
-    android.widget.Toast.makeText(this, msg ?: "Błąd", android.widget.Toast.LENGTH_LONG).show()
-    finish()
-}

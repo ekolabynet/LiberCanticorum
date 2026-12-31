@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package org.libercanticorum.app
 
-import android.app.Activity
+import android.content.Intent
+import androidx.appcompat.app.AppCompatActivity
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Color
@@ -14,34 +16,34 @@ import android.text.SpannableStringBuilder
 import android.text.Spanned
 import android.text.style.RelativeSizeSpan
 import android.text.style.StyleSpan
-import android.view.GestureDetector
 import android.view.Gravity
 import android.view.KeyEvent
-import android.view.MotionEvent
 import android.view.View
 import android.view.WindowInsets
 import android.view.WindowInsetsController
 import android.view.WindowManager
+import android.widget.Button
 import android.widget.FrameLayout
-import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.PopupMenu
 import android.widget.ScrollView
 import android.widget.TextView
+import org.libercanticorum.core.Blok
 import org.libercanticorum.core.Material
 import org.libercanticorum.core.Paczka
 import org.libercanticorum.core.Pozycja
 import org.libercanticorum.core.Wystep
 import org.libercanticorum.core.Zestaw
 import java.io.File
-import kotlin.math.abs
 import kotlin.math.min
 
 /**
  * Występ: nuty na cały ekran, strona po stronie, przez cały zestaw (po ostatniej stronie pieśni – następna pieśń).
- * Przewracanie: dotknięcie prawej / lewej części ekranu, przesunięcie palcem, pedał Bluetooth (strzałki,
- * Page Up/Down, spacja, Enter, klawisze multimediów i głośności). Środek ekranu – pasek z tytułem.
- * Ekran nie gaśnie. Tekst dnia, fragmenty i pieśni bez nut – strony tekstowe.
+ * Pasek na dole: ⏮ pieśń wstecz, ◀ strona wstecz, 📋 spis, 🔍 dopasowanie, ▶ strona dalej, ⏭ następna pieśń, ⋮ menu.
+ * Dopasowanie do szerokości: „dalej” najpierw przewija w dół, potem przechodzi na następną stronę (dobre dla pedału).
+ * Dotknięcie lewej / prawej krawędzi – wstecz / dalej; środek – pokaż / schowaj pasek. Dwa palce – powiększenie.
  */
-class WystepActivity : Activity() {
+class WystepActivity : AppCompatActivity() {
     private sealed class Strona(val poz: Int) {
         class Pdf(poz: Int, val doc: Int, val page: Int) : Strona(poz)
         class Tekst(poz: Int, val mat: Material.Tekst) : Strona(poz)
@@ -54,14 +56,16 @@ class WystepActivity : Activity() {
     private val fds = ArrayList<ParcelFileDescriptor>()
     private var cur = 0
     private var bmp: Bitmap? = null
+    private var gotowe = false
 
-    private lateinit var image: ImageView
+    private lateinit var zoom: ZoomView
     private lateinit var scroll: ScrollView
     private lateinit var text: TextView
-    private lateinit var bar: TextView
-    private lateinit var gest: GestureDetector
+    private lateinit var top: TextView
+    private lateinit var pasek: LinearLayout
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        if (Ustawienia.koloryTapety(this)) com.google.android.material.color.DynamicColors.applyToActivityIfAvailable(this)
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         val path = intent.getStringExtra("paczka") ?: return finish()
@@ -72,47 +76,61 @@ class WystepActivity : Activity() {
             else -> paczka.zestawy.getOrNull(intent.getIntExtra("zestaw", 0)) ?: paczka.wszystkie()
         }
         val root = FrameLayout(this).apply { setBackgroundColor(Color.rgb(40, 40, 40)) }
-        image = ImageView(this).apply { scaleType = ImageView.ScaleType.FIT_CENTER }
+        zoom = ZoomView(this)
+        zoom.onTap = { x -> dotkniecie(x) }
+        zoom.onFitChanged = { fit -> Ustawienia.setDopasowanie(this, if (fit) "szerokosc" else "strona") }
         text = TextView(this).apply {
-            textSize = 22f
+            textSize = Ustawienia.tekst(this@WystepActivity) + 2f
             setTextColor(Color.rgb(25, 25, 25))
             setLineSpacing(0f, 1.15f)
-            setPadding(56, 56, 56, 160)
+            setPadding(56, 140, 56, 260)
+            setOnClickListener { pokazPasek(pasek.visibility != View.VISIBLE) }
         }
         scroll = ScrollView(this).apply {
             setBackgroundColor(Color.WHITE)
             addView(text)
             visibility = View.GONE
         }
-        bar = TextView(this).apply {
+        top = TextView(this).apply {
             textSize = 15f
             setTextColor(Color.WHITE)
-            setBackgroundColor(Color.argb(190, 0, 0, 0))
-            setPadding(32, 18, 32, 18)
+            setBackgroundColor(Color.argb(200, 0, 0, 0))
+            setPadding(32, 20, 32, 20)
             gravity = Gravity.CENTER
+            maxLines = 2
         }
-        root.addView(image, FrameLayout.LayoutParams(-1, -1))
+        pasek = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setBackgroundColor(Color.argb(215, 0, 0, 0))
+            setPadding(8, 8, 8, 8)
+        }
+        fun przycisk(t: String, opis: String, akcja: (View) -> Unit) {
+            pasek.addView(Button(this).apply {
+                text = t
+                textSize = 20f
+                setTextColor(Color.WHITE)
+                setBackgroundColor(Color.TRANSPARENT)
+                contentDescription = opis
+                setOnClickListener { akcja(it) }
+                setOnLongClickListener { android.widget.Toast.makeText(this@WystepActivity, opis, android.widget.Toast.LENGTH_SHORT).show(); true }
+            }, LinearLayout.LayoutParams(0, -2, 1f))
+        }
+        przycisk("⏮", "Poprzednia pieśń") { piesnObok(-1) }
+        przycisk("◀", "Strona wstecz") { idz(-1) }
+        przycisk("📋", "Spis zestawu") { spis() }
+        przycisk("🔍", "Dopasowanie: szerokość / cała strona") { zoom.setFit(!zoom.fitWidth); Ustawienia.setDopasowanie(this, if (zoom.fitWidth) "szerokosc" else "strona") }
+        przycisk("▶", "Strona dalej") { idz(1) }
+        przycisk("⏭", "Następna pieśń") { piesnObok(1) }
+        przycisk("⋮", "Menu") { menu(it) }
+        root.addView(zoom, FrameLayout.LayoutParams(-1, -1))
         root.addView(scroll, FrameLayout.LayoutParams(-1, -1))
-        root.addView(bar, FrameLayout.LayoutParams(-1, -2, Gravity.TOP))
+        root.addView(top, FrameLayout.LayoutParams(-1, -2, Gravity.TOP))
+        root.addView(pasek, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
         setContentView(root)
         pelnyEkran()
-        gest = GestureDetector(this, object : GestureDetector.SimpleOnGestureListener() {
-            override fun onSingleTapUp(e: MotionEvent): Boolean {
-                val w = root.width.toFloat()
-                when {
-                    e.x > w * 0.62f -> idz(1)
-                    e.x < w * 0.38f -> idz(-1)
-                    else -> bar.visibility = if (bar.visibility == View.VISIBLE) View.GONE else View.VISIBLE
-                }
-                return true
-            }
-
-            override fun onFling(e1: MotionEvent?, e2: MotionEvent, vx: Float, vy: Float): Boolean {
-                if (abs(vx) > abs(vy) * 1.5f && abs(vx) > 800) { idz(if (vx < 0) 1 else -1); return true }
-                return false
-            }
-        })
-        bar.text = "Przygotowuję nuty…"
+        pokazPasek(Ustawienia.pasek(this))
+        top.text = "Przygotowuję nuty…"
+        top.visibility = View.VISIBLE
         val start = intent.getIntExtra("start", 0)
         val saved = savedInstanceState?.getInt("strona", -1) ?: -1
         Thread {
@@ -121,7 +139,8 @@ class WystepActivity : Activity() {
                 if (isFinishing || isDestroyed) return@runOnUiThread
                 if (strony.isEmpty()) { toastFinish(err?.message ?: "W tym zestawie nie ma nut ani tekstów."); return@runOnUiThread }
                 cur = if (saved in strony.indices) saved else strony.indexOfFirst { it.poz >= start }.coerceAtLeast(0)
-                root.post { pokaz() }
+                gotowe = true
+                root.post { pokaz(false) }
             }
         }.start()
     }
@@ -131,52 +150,135 @@ class WystepActivity : Activity() {
         val bib = Biblioteka(this)
         zestaw.pozycje.forEachIndexed { i, poz ->
             val mats = Wystep.materialy(paczka, poz)
-            for (m in mats) when (m) {
-                is Material.Nuty -> try {
-                    val f = bib.plik(paczka, m.ref, "pdf")
-                    val fd = ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_READ_ONLY)
-                    val r = PdfRenderer(fd)
-                    fds += fd
-                    pdfy += r
-                    for (pg in 0 until r.pageCount) strony += Strona.Pdf(i, pdfy.size - 1, pg)
-                } catch (e: Exception) {
-                    strony += Strona.Tekst(i, Material.Tekst(m.nazwa, listOf(org.libercanticorum.core.Blok("", listOf("Nie można otworzyć nut: ${e.message}")))))
+            for (m in mats) {
+                when (m) {
+                    is Material.Nuty -> try {
+                        val f = bib.plik(paczka, m.ref, "pdf")
+                        val fd = ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_READ_ONLY)
+                        val r = PdfRenderer(fd)
+                        fds.add(fd)
+                        pdfy.add(r)
+                        for (pg in 0 until r.pageCount) strony.add(Strona.Pdf(i, pdfy.size - 1, pg))
+                    } catch (e: Exception) {
+                        strony.add(Strona.Tekst(i, Material.Tekst(m.nazwa, listOf(Blok("", listOf("Nie można otworzyć nut: ${e.message}"))))))
+                    }
+                    is Material.Tekst -> strony.add(Strona.Tekst(i, m))
                 }
-                is Material.Tekst -> strony += Strona.Tekst(i, m)
             }
             if (mats.isEmpty())
-                strony += Strona.Tekst(i, Material.Tekst(Wystep.tytul(paczka, poz), listOf(org.libercanticorum.core.Blok("", listOf("(brak nut i tekstu w paczce)")))))
+                strony.add(Strona.Tekst(i, Material.Tekst(Wystep.tytul(paczka, poz), listOf(Blok("", listOf("(brak nut i tekstu w paczce)"))))))
         }
     }
 
-    private fun idz(d: Int) {
-        val n = (cur + d).coerceIn(0, strony.size - 1)
-        if (n != cur) { cur = n; pokaz() }
+    private fun dotkniecie(x: Float) {
+        when {
+            x > 0.75f -> idz(1)
+            x < 0.25f -> idz(-1)
+            else -> pokazPasek(pasek.visibility != View.VISIBLE)
+        }
     }
 
-    private fun pokaz() {
+    private fun pokazPasek(v: Boolean) {
+        val vis = if (v) View.VISIBLE else View.GONE
+        pasek.visibility = vis
+        top.visibility = vis
+    }
+
+    /** Dalej / wstecz: najpierw przewinięcie w obrębie strony (nuty dopasowane do szerokości, długi tekst). */
+    private fun idz(d: Int) {
+        if (!gotowe) return
+        val s = strony.getOrNull(cur) ?: return
+        if (s is Strona.Pdf && (if (d > 0) zoom.dalej() else zoom.wstecz())) return
+        if (s is Strona.Tekst && scroll.canScrollVertically(d)) {
+            scroll.smoothScrollBy(0, (d * scroll.height * 0.85f).toInt())
+            return
+        }
+        val n = (cur + d).coerceIn(0, strony.size - 1)
+        if (n != cur) { cur = n; pokaz(d < 0) }
+    }
+
+    /** Początek poprzedniej / następnej pieśni zestawu. */
+    private fun piesnObok(d: Int) {
+        if (!gotowe) return
+        val poz = strony[cur].poz
+        val first = strony.indexOfFirst { it.poz == poz }
+        val n = if (d > 0) strony.indexOfFirst { it.poz > poz }
+                else if (cur > first) first else strony.indexOfLast { it.poz < poz }.let { last -> if (last < 0) -1 else strony.indexOfFirst { it.poz == strony[last].poz } }
+        if (n >= 0) { cur = n; pokaz(false) }
+    }
+
+    private fun spis() {
+        if (!gotowe) return
+        val items = zestaw.pozycje.mapIndexed { i, p ->
+            (if (i == strony[cur].poz) "▶ " else "") + listOf(p.czesc, Wystep.tytul(paczka, p)).filter { it.isNotBlank() }.joinToString(" – ")
+        }.toTypedArray()
+        MaterialAlertDialogBuilder(this).setTitle(zestaw.nazwa.ifBlank { "Spis" }).setItems(items) { _, i ->
+            val n = strony.indexOfFirst { it.poz == i }
+            if (n >= 0) { cur = n; pokaz(false) }
+        }.setNegativeButton("Zamknij", null).show()
+    }
+
+    private fun menu(anchor: View) {
+        val pm = PopupMenu(this, anchor)
+        pm.menu.add(0, 1, 0, if (zoom.fitWidth) "Cała strona na ekranie" else "Dopasuj do szerokości")
+        pm.menu.add(0, 2, 1, "Okno pieśni (teksty, MIDI, nagrania)")
+        if (zestaw.pozycje.size > 1) pm.menu.add(0, 3, 2, "Plan występu")
+        pm.menu.add(0, 4, 3, "Tekst większy")
+        pm.menu.add(0, 5, 4, "Tekst mniejszy")
+        pm.menu.add(0, 6, 5, "Ustawienia")
+        pm.menu.add(0, 7, 6, "Zakończ występ")
+        pm.setOnMenuItemClickListener { mi ->
+            when (mi.itemId) {
+                1 -> { zoom.setFit(!zoom.fitWidth); Ustawienia.setDopasowanie(this, if (zoom.fitWidth) "szerokosc" else "strona") }
+                2 -> strony.getOrNull(cur)?.let { s ->
+                    val poz = zestaw.pozycje[s.poz]
+                    if (poz.piesn != null) startActivity(Intent(this, PiesnActivity::class.java)
+                        .putExtra("paczka", paczka.file.absolutePath).putExtra("piesn", poz.piesn)
+                        .putExtra("zestaw", if (intent.getIntExtra("piesn", -1) >= 0) -1 else intent.getIntExtra("zestaw", 0))
+                        .putExtra("poz", s.poz))
+                }
+                3 -> startActivity(Intent(this, PlanActivity::class.java).putExtra("paczka", paczka.file.absolutePath)
+                    .putExtra("zestaw", intent.getIntExtra("zestaw", 0)))
+                4, 5 -> {
+                    Ustawienia.setTekst(this, Ustawienia.tekst(this) + if (mi.itemId == 4) 2f else -2f)
+                    text.textSize = Ustawienia.tekst(this) + 2f
+                }
+                6 -> startActivity(Intent(this, UstawieniaActivity::class.java))
+                7 -> finish()
+            }
+            true
+        }
+        pm.show()
+    }
+
+    private fun pokaz(odDolu: Boolean) {
         val s = strony.getOrNull(cur) ?: return
         val poz = zestaw.pozycje[s.poz]
         val wPoz = strony.withIndex().filter { it.value.poz == s.poz }
         val nr = wPoz.indexOfFirst { it.index == cur } + 1
-        val nPiesni = zestaw.pozycje.size
-        bar.text = listOf(poz.czesc, Wystep.tytul(paczka, poz), "s. $nr/${wPoz.size}",
-                          if (nPiesni > 1) "poz. ${s.poz + 1}/$nPiesni" else "").filter { it.isNotBlank() }.joinToString("  ·  ")
+        val nPoz = zestaw.pozycje.size
+        top.text = listOf(poz.czesc, Wystep.tytul(paczka, poz), "s. $nr/${wPoz.size}",
+                          if (nPoz > 1) "${s.poz + 1}/$nPoz" else "").filter { it.isNotBlank() }.joinToString("  ·  ")
         when (s) {
             is Strona.Pdf -> {
                 scroll.visibility = View.GONE
-                image.visibility = View.VISIBLE
-                val r = pdfy[s.doc]
-                val page = r.openPage(s.page)
+                zoom.visibility = View.VISIBLE
+                val page = pdfy[s.doc].openPage(s.page)
                 try {
-                    val vw = image.width.coerceAtLeast(1)
-                    val vh = image.height.coerceAtLeast(1)
-                    val sc = min(vw.toFloat() / page.width, vh.toFloat() / page.height)
-                    val b = Bitmap.createBitmap((page.width * sc).toInt().coerceAtLeast(1), (page.height * sc).toInt().coerceAtLeast(1),
-                                                Bitmap.Config.ARGB_8888)
+                    // ostrość przy powiększeniu: dwa razy szerzej niż ekran, z limitem pamięci
+                    val vw = zoom.width.coerceAtLeast(1)
+                    val w = min(vw * 2, 3200).coerceAtLeast(1)
+                    var h = (w.toFloat() * page.height / page.width).toInt().coerceAtLeast(1)
+                    var ww = w
+                    if (ww.toLong() * h > 10_000_000L) {
+                        val f = Math.sqrt(10_000_000.0 / (ww.toLong() * h))
+                        ww = (ww * f).toInt().coerceAtLeast(1)
+                        h = (h * f).toInt().coerceAtLeast(1)
+                    }
+                    val b = Bitmap.createBitmap(ww, h, Bitmap.Config.ARGB_8888)
                     b.eraseColor(Color.WHITE)
                     page.render(b, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
-                    image.setImageBitmap(b)
+                    zoom.setPage(b, Ustawienia.dopasowanie(this) != "strona", odDolu)
                     bmp?.recycle()
                     bmp = b
                 } finally {
@@ -184,10 +286,10 @@ class WystepActivity : Activity() {
                 }
             }
             is Strona.Tekst -> {
-                image.visibility = View.GONE
+                zoom.visibility = View.GONE
                 scroll.visibility = View.VISIBLE
                 text.text = sformatuj(s.mat)
-                scroll.scrollTo(0, 0)
+                scroll.post { scroll.scrollTo(0, if (odDolu) text.height else 0) }
             }
         }
     }
@@ -211,23 +313,26 @@ class WystepActivity : Activity() {
 
     // pedał Bluetooth (klawiatura): różne pedały wysyłają różne klawisze – przyjmujemy najczęstsze
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
+        val gl = Ustawienia.glosnosc(this)
         when (keyCode) {
             KeyEvent.KEYCODE_PAGE_DOWN, KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_SPACE,
-            KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_MEDIA_NEXT, KeyEvent.KEYCODE_VOLUME_DOWN, KeyEvent.KEYCODE_N -> { idz(1); return true }
+            KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_MEDIA_NEXT, KeyEvent.KEYCODE_N -> { idz(1); return true }
             KeyEvent.KEYCODE_PAGE_UP, KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DEL,
-            KeyEvent.KEYCODE_MEDIA_PREVIOUS, KeyEvent.KEYCODE_VOLUME_UP, KeyEvent.KEYCODE_P -> { idz(-1); return true }
+            KeyEvent.KEYCODE_MEDIA_PREVIOUS, KeyEvent.KEYCODE_P -> { idz(-1); return true }
+            KeyEvent.KEYCODE_VOLUME_DOWN -> if (gl) { idz(1); return true }
+            KeyEvent.KEYCODE_VOLUME_UP -> if (gl) { idz(-1); return true }
         }
         return super.onKeyDown(keyCode, event)
     }
 
-    override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
-        if (::gest.isInitialized) gest.onTouchEvent(ev)
-        return super.dispatchTouchEvent(ev)
-    }
-
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
-        image.post { pokaz() }                          // obrót ekranu – strona na nowo w nowym rozmiarze
+        zoom.post { if (gotowe) pokaz(false) }          // obrót ekranu – strona na nowo w nowym rozmiarze
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (::text.isInitialized) text.textSize = Ustawienia.tekst(this) + 2f
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -243,10 +348,9 @@ class WystepActivity : Activity() {
     @Suppress("DEPRECATION")
     private fun pelnyEkran() {
         if (Build.VERSION.SDK_INT >= 30) {
-            window.insetsController?.let {
-                it.hide(WindowInsets.Type.systemBars())
-                it.systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-            }
+            val c: WindowInsetsController? = window.insetsController
+            c?.hide(WindowInsets.Type.systemBars())
+            c?.systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         } else {
             window.decorView.systemUiVisibility = (View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or View.SYSTEM_UI_FLAG_FULLSCREEN or
                 View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_LAYOUT_STABLE)
@@ -256,6 +360,7 @@ class WystepActivity : Activity() {
     override fun onDestroy() {
         pdfy.forEach { runCatching { it.close() } }
         fds.forEach { runCatching { it.close() } }
+        zoom.setPage(null, true)
         bmp?.recycle()
         if (::paczka.isInitialized) paczka.close()
         super.onDestroy()

@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later  Material 3 – wersja ciemna (np. wieczorem w kościele). -->
+<resources>
+    <style name="Theme.LiberCanticorum" parent="Theme.Material3.DayNight">
+        <item name="colorPrimary">#EEC072</item>
+        <item name="colorOnPrimary">#422C00</item>
+        <item name="colorPrimaryContainer">#5E4206</item>
+        <item name="colorOnPrimaryContainer">#FFDEA6</item>
+        <item name="colorSecondary">#D7C4A7</item>
+        <item name="colorOnSecondary">#3B2F1C</item>
+        <item name="colorSecondaryContainer">#534531</item>
+        <item name="colorOnSecondaryContainer">#F4E0C2</item>
+        <item name="colorTertiary">#A0D0CB</item>
+        <item name="colorOnTertiary">#003735</item>
+        <item name="colorTertiaryContainer">#1F4E4B</item>
+        <item name="colorOnTertiaryContainer">#BCECE7</item>
+        <item name="colorError">#FFB4AB</item>
+        <item name="colorOnError">#690005</item>
+        <item name="android:colorBackground">#17130E</item>
+        <item name="colorOnBackground">#EBE1D9</item>
+        <item name="colorSurface">#17130E</item>
+        <item name="colorOnSurface">#EBE1D9</item>
+        <item name="colorSurfaceVariant">#4E4539</item>
+        <item name="colorOnSurfaceVariant">#D1C4B4</item>
+        <item name="colorOutline">#9A8F80</item>
+        <item name="android:statusBarColor">#1F1B16</item>
+        <item name="android:windowLightStatusBar">false</item>
+    </style>
+
+    <style name="Theme.LiberCanticorum.Wystep" parent="Theme.LiberCanticorum">
+        <item name="windowActionBar">false</item>
+        <item name="windowNoTitle">true</item>
+        <item name="android:windowFullscreen">true</item>
+        <item name="android:windowBackground">@android:color/black</item>
+    </style>
+</resources>
