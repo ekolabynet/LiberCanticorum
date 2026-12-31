@@ -1,6 +1,6 @@
 <p align="center"><img src="program/ikony/liber_canticorum_128.png" width="128" alt="Liber Canticorum"></p>
 
-# Liber Canticorum 0.65.1
+# Liber Canticorum 0.65.2
 *Wolny śpiewnik liturgiczny dla muzyków, chórów i wspólnot Kościoła*  
 *A free liturgical songbook for musicians, choirs and Church communities*
 
@@ -189,6 +189,17 @@ Wygląd: jasny pergamin bez ozdobników, w prawym dolnym rogu inicjał „C” z
 (Ustawienia → „Wygląd: jasny pergamin” – można wyłączyć).
 
 ## Krok po kroku: nowe funkcje
+
+**Nowość w 0.65.2 (wersja rozwojowa) – paczki dla aplikacji Liber Canticorum na Androida.**
+Aplikacja na telefon i tablet organisty i chórzysty jest w folderze `android/` (opis i instalacja:
+`android/README.md`). Program na komputerze przygotowuje dla niej dwa rodzaje paczek:
+1. **📱 Paczka na telefon** – przycisk w widoku zestawu i w menu Plik. Zawiera bieżący występ (kolejność, części
+   Mszy, uwagi, tekst dnia, fragmenty tekstowe) i jego pieśni z nutami, MIDI i nagraniami, bez filmów. Dla zespołu.
+2. **📱 Cała baza na telefon** – menu Plik. Wszystkie pieśni i wszystkie zapisane występy: ta sama baza co na
+   komputerze, a na telefonie interfejs organisty. W telefonie nowa paczka bazy zastępuje poprzednią.
+- **Wczytanie na telefonie:** plik `.lcpak` przenosisz Dyskiem Google, mailem, komunikatorem albo kablem USB
+  i otwierasz w aplikacji. Aplikacja nie ma żadnych uprawnień, także do internetu.
+- **Zgodność:** obie paczki program na komputerze wczytuje jak zwykłą paczkę pieśni.
 
 **Nowość w 0.65.1 (wersja rozwojowa) – style w tekście slajdów i twarde łamanie wiersza.**
 1. **Oznaczanie fragmentów stylami.** Nad polami Refren i Zwrotki jest pasek **Styl:** z przyciskami Akcent, Uwaga,
@@ -589,7 +600,7 @@ Pole **„Słowa na dole”** włącza i wyłącza duże słowa bieżącej frazy
 Po rozpakowaniu w folderze są tylko programy do uruchamiania i ten folder `program`:
 
 ```
-LiberCanticorum_0.65.1/
+LiberCanticorum_0.65.2/
 ├── Liber Canticorum.bat       ← Windows (po 1. starcie obok pojawi się skrót z ikoną)
 ├── Liber Canticorum.desktop   ← Linux (ikona pojawi się po 1. starcie)
 ├── Liber Canticorum.command   ← macOS

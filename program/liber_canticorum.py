@@ -65,7 +65,7 @@ from PySide6.QtWidgets import (QApplication, QCheckBox, QColorDialog, QComboBox,
 
 APP_NAME = "Liber Canticorum"
 APP_MOTTO = "wolny śpiewnik liturgiczny dla muzyków, chórów i wspólnot Kościoła"
-VERSION = "0.65.1"
+VERSION = "0.65.2"
 # Linie wydań: parzysta druga liczba (0.64, 0.66…) – wersja stabilna, tylko poprawki błędów;
 # nieparzysta (0.65, 0.67…) – wersja rozwojowa z nowymi funkcjami do wypróbowania.
 VERSION_LINE = "stabilna" if int(VERSION.split(".")[1]) % 2 == 0 else "rozwojowa"
@@ -348,6 +348,34 @@ def liturgy_day_text(lit, key):
         body = "\n\n".join(strophes)
     return {'rodzaj': key, 'sigla': s_.get('sigla', ''), 'refren': re.sub(r"(?i)^(refren|r\.)\s*:?\s*", "", r),
             'zwrotki': body, 'dzien': (lit or {}).get('meta', {}).get('dzien', '')}
+
+
+def phone_positions(czesci, uwagi):
+    """Zestaw (czesci: {część: [id pieśni albo TEXT_SID]}, uwagi: {część: [uwagi…]}) → pozycje paczki na telefon
+    w kolejności części Mszy (albo „wolnej” listy): część, id pieśni, uwagi, tekst dnia, fragmenty."""
+    order = [p for p, _ in MASS_PARTS] + [FREE_PART]
+    parts = [p for p in order if p in (czesci or {})] + [p for p in (czesci or {}) if p not in order]
+    pos = []
+    for part in parts:
+        nl = (uwagi or {}).get(part) or []
+        for j, sid in enumerate(czesci.get(part) or []):
+            n = (nl[j] if j < len(nl) else None) or {}
+            item = {'czesc': part if part != FREE_PART else '', 'sid': None if sid == TEXT_SID else sid,
+                    'uwagi': {k: n[k] for k, _ in NOTE_FIELDS if n.get(k)}}
+            if sid == TEXT_SID:
+                if not (n.get('fragment') or {}).get('tekst'):
+                    continue
+                item['fragment'] = n['fragment']
+            else:
+                if has_day_text(n.get('dzien')):
+                    item['dzien'] = dict(n['dzien'], tytul=day_heading(n['dzien']))
+                if n.get('fragmenty'):
+                    item['fragmenty'] = n['fragmenty']
+            pos.append(item)
+    return pos
+
+
+PHONE_SKIP_EXT = ('.mp4', '.m4v', '.webm', '.mkv', '.avi', '.mov', '.wmv')   # filmy – nie na telefon
 
 
 def html_pdf(html, title="", font_pt=13):
@@ -3888,6 +3916,8 @@ class MassPage(QWidget):
                              ("👥 Paczka dla zespołu…", lambda: self.mw.export_team_package(),
                               "Jeden plik ZIP do wysłania scholi / chórowi: plan z tonacjami i uwagami, śpiewnik na telefon, "
                               "nuty PDF, oryginalne pliki i nagrania, paczka .lcpak"),
+                             ("📱 Paczka na telefon…", lambda: self.mw.export_phone_package(),
+                              "Zestaw z nutami, tekstem dnia, uwagami i nagraniami dla aplikacji Liber Canticorum na Androida"),
                              ("💾 Zapisz zestaw", lambda: self.mw.store_set(), "Zapisuje zestaw w bazie"),
                              ("✚ Nowy zestaw", lambda: (self.mw.new_set(), self.refresh()), "Pusty zestaw"),
                              ("📋 Plan występu", lambda: self.mw.open_plan(),
@@ -6046,6 +6076,8 @@ class SetPage(QWidget):
                              ("👥 Paczka dla zespołu…", lambda: self.mw.export_team_package(),
                               "Jeden plik ZIP do wysłania scholi / chórowi: plan z tonacjami i uwagami, śpiewnik na telefon, "
                               "nuty PDF, oryginalne pliki i nagrania, paczka .lcpak"),
+                             ("📱 Paczka na telefon…", lambda: self.mw.export_phone_package(),
+                              "Zestaw z nutami, tekstem dnia, uwagami i nagraniami dla aplikacji Liber Canticorum na Androida"),
                              ("📱 Na telefon / tablet…", lambda: self.mw.export_html('set'),
                               "Zestaw w jednym pliku HTML na telefon i tablet (bez internetu): zestaw z uwagami, slajdy, "
                               "nuty, akordy i próba – głosy z nut z mikserem, tempem i frazami"),
@@ -8034,6 +8066,8 @@ class MainWindow(QMainWindow):
         act(m_file, "📦 Import paczki pieśni (z innej instancji Liber Canticorum)…", lambda: self.import_lcpak())
         act(m_file, "📎 Materiały do wielu pieśni naraz (nuty, nagrania, filmy – folder)…", lambda: self.bulk_materials())
         act(m_file, "👥 Paczka dla zespołu (ZIP z zestawu)…", lambda: self.export_team_package())
+        act(m_file, "📱 Paczka na telefon (aplikacja na Androida)…", lambda: self.export_phone_package())
+        act(m_file, "📱 Cała baza na telefon (aplikacja na Androida)…", lambda: self.export_phone_database())
         m_file.addSeparator()
         act(m_file, "↶ Cofnij ostatnie zmiany w bazie (import, łączenie, usuwanie)…", self.undo_db_dialog, "Ctrl+Shift+Z")
         act(m_file, "Znajdź i połącz duplikaty pieśni…", self.find_duplicates)
@@ -8725,6 +8759,96 @@ class MainWindow(QMainWindow):
         QMessageBox.information(self, APP_NAME, f"Zapisano paczkę:\n{path}\n\nPieśni: {st['piesni']}, plików: "
                                 f"{st['pliki']} ({pk._human(st['bajty'])}).\n\nNa drugim komputerze: Plik → "
                                 "„📦 Import paczki pieśni…” albo przeciągnij plik na okno programu.")
+
+    def export_phone_package(self, path=None):
+        """Paczka na telefon (.lcpak): zestaw w kolejności występu z uwagami, tekstem dnia i fragmentami tekstowymi
+        oraz pieśni z nutami (PDF, MuseScore z podglądem PDF), MIDI i nagraniami – bez filmów. Dla aplikacji
+        Liber Canticorum na Androida; program na komputerze też ją wczyta (same pieśni)."""
+        import modul_paczka as pk
+        if self.dirty and not self.maybe_save():
+            return
+        ids = list(dict.fromkeys(sid for _, sid in self.set_entries()))
+        if not ids:
+            QMessageBox.information(self, APP_NAME, _ui("Zestaw jest pusty – najpierw dodaj pieśni."))
+            return
+        pos = phone_positions(self._set_parts(), self.setlist.all_notes(True))
+        title = self.mass_title()
+        zestaw = {'nazwa': title, 'data': self.m_date.date().toString("yyyy-MM-dd"), 'rodzaj': self.set_kind(),
+                  'pozycje': pos}
+        if not path:
+            last = self.settings.value("lcpak_dir", os.path.expanduser("~"))
+            path, _ = QFileDialog.getSaveFileName(self, _ui("Zapisz paczkę na telefon"),
+                                                  os.path.join(last, sanitize_name(title + " – telefon") + pk.EXT),
+                                                  pk.FILTER)
+            if not path:
+                return
+            if not path.lower().endswith(pk.EXT):
+                path += pk.EXT
+            self.settings.setValue("lcpak_dir", os.path.dirname(path))
+        QApplication.setOverrideCursor(Qt.WaitCursor)
+        try:
+            st = pk.export_package(self.db, ids, path, VERSION, versions=False,
+                                   att_filter=lambda sid, a: os.path.splitext(a['name'])[1].lower() not in PHONE_SKIP_EXT,
+                                   sets=[zestaw], styles=MS.user_styles(), kind='wystep')
+        except Exception as e:
+            QMessageBox.critical(self, APP_NAME, _ui_t("Nie udało się zapisać paczki: {a}", a=e))
+            return
+        finally:
+            QApplication.restoreOverrideCursor()
+        QMessageBox.information(self, APP_NAME, _ui_t(
+            "Zapisano paczkę na telefon:\n{a}\n\nPieśni: {b}, plików: {c} ({d}).\n\nWyślij ją zespołowi (mail, "
+            "komunikator, Dysk Google) i otwórz w aplikacji Liber Canticorum na Androidzie: „Otwórz w…”.",
+            a=path, b=st['piesni'], c=st['pliki'], d=pk._human(st['bajty'])))
+        return path
+
+    def export_phone_database(self, path=None):
+        """Cała baza na telefon (.lcpak): wszystkie pieśni z nutami, MIDI i nagraniami (bez filmów) oraz wszystkie
+        zapisane występy – „ta sama baza, inny interfejs” w aplikacji na Androida (organista: każda pieśń pod ręką).
+        W telefonie nowa paczka bazy zastępuje poprzednią."""
+        import modul_paczka as pk
+        if self.dirty and not self.maybe_save():
+            return
+        ids = [r['id'] for r in self.db.search("")]
+        if not ids:
+            QMessageBox.information(self, APP_NAME, _ui("Baza jest pusta."))
+            return
+        sets = []
+        for z in self.db.sets():
+            d = (self.db.get_set(z['id']) or {}).get('dane') or {}
+            meta = d.get('meta') or {}
+            pos = phone_positions(d.get('czesci') or {}, d.get('uwagi') or {})
+            if pos:
+                sets.append({'nazwa': z['nazwa'] or meta.get('nazwa') or _ui("Zestaw"), 'data': z['data'] or '',
+                             'rodzaj': meta.get('rodzaj') or 'msza', 'pozycje': pos})
+        if not path:
+            last = self.settings.value("lcpak_dir", os.path.expanduser("~"))
+            name = f"{APP_NAME} – baza na telefon {datetime.date.today().isoformat()}"
+            path, _ = QFileDialog.getSaveFileName(self, _ui("Zapisz całą bazę na telefon"),
+                                                  os.path.join(last, sanitize_name(name) + pk.EXT), pk.FILTER)
+            if not path:
+                return
+            if not path.lower().endswith(pk.EXT):
+                path += pk.EXT
+            self.settings.setValue("lcpak_dir", os.path.dirname(path))
+        from PySide6.QtWidgets import QProgressDialog
+        pd = QProgressDialog(_ui("Zapisuję bazę na telefon…"), None, 0, len(ids), self)
+        pd.setMinimumDuration(300)
+        try:
+            st = pk.export_package(self.db, ids, path, VERSION, versions=False,
+                                   att_filter=lambda sid, a: os.path.splitext(a['name'])[1].lower() not in PHONE_SKIP_EXT,
+                                   sets=sets, styles=MS.user_styles(), kind='baza',
+                                   progress=lambda k, n: (pd.setValue(k), QApplication.processEvents()))
+        except Exception as e:
+            pd.close()
+            QMessageBox.critical(self, APP_NAME, _ui_t("Nie udało się zapisać paczki: {a}", a=e))
+            return
+        pd.close()
+        QMessageBox.information(self, APP_NAME, _ui_t(
+            "Zapisano całą bazę na telefon:\n{a}\n\nPieśni: {b}, występów: {e}, plików: {c} ({d}).\n\nPrzenieś plik "
+            "na telefon (Dysk Google, kabel USB) i otwórz w aplikacji Liber Canticorum: „Otwórz w…”. Nowa paczka "
+            "bazy zastąpi w telefonie poprzednią.", a=path, b=st['piesni'], e=len(sets), c=st['pliki'],
+            d=pk._human(st['bajty'])))
+        return path
 
     def import_lcpak(self, path=None):
         import modul_paczka as pk

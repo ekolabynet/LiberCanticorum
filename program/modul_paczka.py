@@ -9,6 +9,9 @@ Format: ZIP, w środku
   pochodne/NNNN.pdf|mid|pos – podgląd nut przeliczony przez MuseScore (na drugim komputerze MuseScore niepotrzebny)
   tla/…                    – własne tło slajdów (obraz spoza folderu tla programu)
 
+Paczka na telefon (od 0.65.2) ma w manifeście także 'zestawy' (kolejność występu, części, uwagi, tekst dnia,
+fragmenty tekstowe – pozycja 'piesn' to numer pieśni na liście 'piesni') i 'style_tekstu'; program na komputerze
+te pola pomija, czyta je aplikacja Liber Canticorum na Androida.
 Bezpieczeństwo przy imporcie: nic nie jest rozpakowywane na dysk ani uruchamiane; czytane są tylko pliki wymienione
 w manifeście, każdy sprawdzany sumą SHA-256, z limitami rozmiaru (ochrona przed „bombą ZIP”); nazwy plików
 i ustawienia są oczyszczane, rodzaj załącznika ustala program po rozszerzeniu."""
@@ -76,13 +79,17 @@ def _text(v):
 # eksport
 # ---------------------------------------------------------------------------------------------------------------
 def export_package(db, ids, path, app_version="", attachments=True, derived=True, versions=True, progress=None,
-                   att_filter=None, cfg_extra=None):
+                   att_filter=None, cfg_extra=None, sets=None, styles=None, kind=None):
     """Zapisuje pieśni o podanych id do paczki. Zwraca {'piesni', 'pliki', 'bajty'}.
     att_filter(sid, załącznik) → False – pomiń plik (np. nuty innej aranżacji); cfg_extra – {sid: {klucz: wartość}}
-    dopisane do ustawień pieśni w paczce (np. preferowana aranżacja)."""
+    dopisane do ustawień pieśni w paczce (np. preferowana aranżacja).
+    sets – zestawy na telefon: [{'nazwa', 'data', 'rodzaj', 'pozycje': [{'czesc', 'sid' albo None, 'uwagi', …}]}];
+    w paczce 'sid' zamienia się na 'piesn' – numer pieśni w tej paczce. styles – style tekstu (modul_style).
+    kind – 'wystep' (paczka na występ) albo 'baza' (cała baza; w telefonie zastępuje poprzednią)."""
     tmp = path + ".part"
     n_files, n_bytes = 0, 0
     songs_out = []
+    sid_out = []                                   # id pieśni w kolejności listy 'piesni' (do zestawów)
     try:
         with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED, allowZip64=True) as z:
             def put(member, data, compress=True):
@@ -111,6 +118,7 @@ def export_package(db, ids, path, app_version="", attachments=True, derived=True
                 cfg.update((cfg_extra or {}).get(sid) or {})
                 rec['config'] = cfg
                 rec['att'] = []
+                sid_out.append(sid)
                 if attachments:
                     for a in db.attachments(sid):
                         if att_filter is not None and not att_filter(sid, a):
@@ -135,6 +143,16 @@ def export_package(db, ids, path, app_version="", attachments=True, derived=True
                 songs_out.append(rec)
             manifest = {'format': FORMAT, 'wersja_formatu': FORMAT_VERSION, 'program': f"Liber Canticorum {app_version}",
                         'utworzono': datetime.datetime.now().isoformat(timespec='seconds'), 'piesni': songs_out}
+            if sets:
+                index = {sid: k for k, sid in enumerate(sid_out)}
+                manifest['zestawy'] = [dict({k: v for k, v in z_.items() if k != 'pozycje'}, pozycje=[
+                    dict({k: v for k, v in p_.items() if k != 'sid'}, piesn=index.get(p_.get('sid')))
+                    for p_ in z_.get('pozycje', []) if p_.get('sid') is None or p_.get('sid') in index])
+                    for z_ in sets]
+            if styles is not None:
+                manifest['style_tekstu'] = styles
+            if kind:
+                manifest['rodzaj_paczki'] = kind
             z.writestr("manifest.json", json.dumps(manifest, ensure_ascii=False, indent=1))
         os.replace(tmp, path)
     finally:

@@ -2230,6 +2230,17 @@
   "Kursywa": "Italic",
   "Podkreślenie": "Underline",
   "Zwykły (bez pogrubienia)": "Regular (not bold)",
-  "Zwykły": "Regular"
+  "Zwykły": "Regular",
+  "📱 Paczka na telefon…": "📱 Package for phone…",
+  "Zestaw z nutami, tekstem dnia, uwagami i nagraniami dla aplikacji Liber Canticorum na Androida": "The set with scores, text of the day, notes and recordings for the Liber Canticorum Android app",
+  "📱 Paczka na telefon (aplikacja na Androida)…": "📱 Package for phone (Android app)…",
+  "📱 Cała baza na telefon (aplikacja na Androida)…": "📱 Whole library for phone (Android app)…",
+  "Zapisano paczkę na telefon:\n{a}\n\nPieśni: {b}, plików: {c} ({d}).\n\nWyślij ją zespołowi (mail, komunikator, Dysk Google) i otwórz w aplikacji Liber Canticorum na Androidzie: „Otwórz w…”.": "Saved the phone package:\n{a}\n\nSongs: {b}, files: {c} ({d}).\n\nSend it to the team (e-mail, messenger, Google Drive) and open it in the Liber Canticorum Android app: “Open with…”.",
+  "Zapisuję bazę na telefon…": "Saving the library for phone…",
+  "Zapisano całą bazę na telefon:\n{a}\n\nPieśni: {b}, występów: {e}, plików: {c} ({d}).\n\nPrzenieś plik na telefon (Dysk Google, kabel USB) i otwórz w aplikacji Liber Canticorum: „Otwórz w…”. Nowa paczka bazy zastąpi w telefonie poprzednią.": "Saved the whole library for phone:\n{a}\n\nSongs: {b}, services: {e}, files: {c} ({d}).\n\nMove the file to the phone (Google Drive, USB cable) and open it in Liber Canticorum: “Open with…”. A new library package replaces the previous one on the phone.",
+  "Zapisz paczkę na telefon": "Save package for phone",
+  "Zapisz całą bazę na telefon": "Save whole library for phone",
+  "Nie udało się zapisać paczki: {a}": "Could not save the package: {a}",
+  "Baza jest pusta.": "The library is empty."
  }
 }

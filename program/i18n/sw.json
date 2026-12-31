@@ -2279,6 +2279,17 @@
   "Kursywa": "Italiki",
   "Podkreślenie": "Mstari chini",
   "Zwykły (bez pogrubienia)": "Kawaida (si nzito)",
-  "Zwykły": "Kawaida"
+  "Zwykły": "Kawaida",
+  "📱 Paczka na telefon…": "📱 Kifurushi cha simu…",
+  "Zestaw z nutami, tekstem dnia, uwagami i nagraniami dla aplikacji Liber Canticorum na Androida": "Orodha yenye nota, maandishi ya siku, maelezo na rekodi kwa programu ya Liber Canticorum ya Android",
+  "📱 Paczka na telefon (aplikacja na Androida)…": "📱 Kifurushi cha simu (programu ya Android)…",
+  "📱 Cała baza na telefon (aplikacja na Androida)…": "📱 Hifadhidata yote kwa simu (programu ya Android)…",
+  "Zapisano paczkę na telefon:\n{a}\n\nPieśni: {b}, plików: {c} ({d}).\n\nWyślij ją zespołowi (mail, komunikator, Dysk Google) i otwórz w aplikacji Liber Canticorum na Androidzie: „Otwórz w…”.": "Kifurushi cha simu kimehifadhiwa:\n{a}\n\nNyimbo: {b}, faili: {c} ({d}).\n\nKitume kwa timu (barua pepe, ujumbe, Google Drive) na ukifungue kwenye programu ya Liber Canticorum ya Android: “Fungua kwa…”.",
+  "Zapisuję bazę na telefon…": "Inahifadhi hifadhidata kwa simu…",
+  "Zapisano całą bazę na telefon:\n{a}\n\nPieśni: {b}, występów: {e}, plików: {c} ({d}).\n\nPrzenieś plik na telefon (Dysk Google, kabel USB) i otwórz w aplikacji Liber Canticorum: „Otwórz w…”. Nowa paczka bazy zastąpi w telefonie poprzednią.": "Hifadhidata yote ya simu imehifadhiwa:\n{a}\n\nNyimbo: {b}, ibada: {e}, faili: {c} ({d}).\n\nHamishia faili kwenye simu (Google Drive, kebo ya USB) na uifungue kwenye Liber Canticorum: “Fungua kwa…”. Kifurushi kipya kitachukua nafasi ya kile cha awali kwenye simu.",
+  "Zapisz paczkę na telefon": "Hifadhi kifurushi cha simu",
+  "Zapisz całą bazę na telefon": "Hifadhi hifadhidata yote kwa simu",
+  "Nie udało się zapisać paczki: {a}": "Imeshindikana kuhifadhi kifurushi: {a}",
+  "Baza jest pusta.": "Hifadhidata ni tupu."
  }
 }
