@@ -2244,6 +2244,8 @@
   "Baza jest pusta.": "The library is empty.",
   "Brak MuseScore – pliki MuseScore trafią do paczki bez MusicXML i PDF (Ustawienia → MuseScore).": "No MuseScore – MuseScore files go into the package without MusicXML and PDF (Settings → MuseScore).",
   "MuseScore przygotowuje nuty na telefon (MusicXML, PDF, MIDI)…": "MuseScore is preparing scores for the phone (MusicXML, PDF, MIDI)…",
-  "Pomiń": "Skip"
+  "Pomiń": "Skip",
+  "Paczka ma też występy: {a}. Dodać je do zapisanych występów (Kalendarz)?\n\nWystępy o tej samej nazwie i dacie, które już są w bazie, zostaną pominięte.": "The package also contains performances: {a}. Add them to saved performances (Calendar)?\n\nPerformances with the same name and date that are already in the library will be skipped.",
+  "\n\nDodane występy: {a} (Kalendarz).": "\n\nPerformances added: {a} (Calendar)."
  }
 }

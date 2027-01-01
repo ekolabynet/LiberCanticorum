@@ -89,6 +89,10 @@ data class Pozycja(
     ).joinToString(" · ")
 }
 
-data class Zestaw(val nazwa: String, val data: String, val rodzaj: String, val pozycje: List<Pozycja>) {
+data class Zestaw(
+    val nazwa: String, val data: String, val rodzaj: String, val pozycje: List<Pozycja>,
+    /** Dane występu z programu 0.65.4+ (starsze paczki – puste). */
+    val godzina: String = "", val miejsce: String = "", val okres: String = "", val okazja: String = "",
+) {
     val liczbaPiesni: Int get() = pozycje.count { it.piesn != null }
 }

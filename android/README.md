@@ -8,6 +8,15 @@ i nauki. Działa bez internetu.
 Kolejne wersje z GitHuba instalują się na poprzednią bez odinstalowywania (od budowania ze stałym kluczem, styczeń 2027).
 Odcisk klucza jest w podsumowaniu każdego budowania w zakładce Actions.
 
+## Wersja 0.6.1: dane występu, nuty PDF w próbie
+
+- Występ pokazuje datę, godzinę i miejsce (paczki z programu 0.65.4+). Gdy czegoś brakuje – w zestawie przycisk
+  **„➕ Dodaj dane występu”** (kalendarz, zegar, miejsce); dopisane dane zostają w telefonie. Kalendarz układa
+  występy według tych dat.
+- Próba z pliku MIDI pokazuje na środku **nuty PDF** tej pieśni (bez kursora). Gdy pieśń ma MusicXML – przycisk
+  Próby otwiera nuty z kursorem.
+- Dwa głosy o tej samej nazwie mają etykiety S1, S2.
+
 ## Wersja 0.6.0: jedno okno nut i próby – nuty na środku, panele z boków, kursor
 
 - **Na środku nuty** (MusicXML), **na dole odtwarzacz**: 🎚 ⏮ ▶/⏸ ⏹ ⚙ i pasek miejsca w utworze.

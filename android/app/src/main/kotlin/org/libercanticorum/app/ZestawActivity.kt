@@ -28,7 +28,9 @@ class ZestawActivity : BazaActivity() {
         paczka = try { Paczka(File(path)) } catch (e: Exception) { toastFinish(e.message); return }
         zestaw = paczka.zestawy.getOrNull(intent.getIntExtra("zestaw", 0)) ?: paczka.wszystkie()
         title = zestaw.nazwa
-        supportActionBar?.subtitle = listOf(zestaw.data, "${zestaw.liczbaPiesni} pieśni").filter { it.isNotBlank() }.joinToString(" · ")
+        val prawdziwy = paczka.zestawy.getOrNull(intent.getIntExtra("zestaw", 0)) != null
+        fun podtytul() { supportActionBar?.subtitle = listOf(DaneWystepu.opis(DaneWystepu.dla(this, zestaw)), "${zestaw.liczbaPiesni} pieśni").filter { it.isNotBlank() }.joinToString(" · ") }
+        podtytul()
         var last = ""
         zestaw.pozycje.forEachIndexed { i, p ->
             if (p.czesc.isNotBlank() && p.czesc != last) rows += p.czesc to -1
@@ -41,6 +43,16 @@ class ZestawActivity : BazaActivity() {
             addView(przycisk("▶  Występ – nuty na cały ekran") { wystep(0) }, FrameLayout.LayoutParams(-1, -2))
         }
         list.addHeaderView(start, null, false)
+        if (prawdziwy) {                                 // dane występu: dopisz, gdy brakuje; popraw w każdej chwili
+            val btn = przycisk("", "tonalny") { }
+            fun napis() { btn.text = if (DaneWystepu.brakuje(DaneWystepu.dla(this, zestaw))) "➕  Dodaj dane występu (data, godzina, miejsce)" else "✎  Dane występu" }
+            btn.setOnClickListener { DaneWystepu.edytuj(this, zestaw) { napis(); podtytul() } }
+            napis()
+            list.addHeaderView(FrameLayout(this).apply {
+                setPadding(dp(context, 16), 0, dp(context, 16), dp(context, 4))
+                addView(btn, FrameLayout.LayoutParams(-1, -2))
+            }, null, false)
+        }
         list.addHeaderView(tekst("Dotknij pieśni – okno pieśni (nuty od niej, odsłuch, tekst).",
             com.google.android.material.R.style.TextAppearance_Material3_BodySmall,
             com.google.android.material.R.attr.colorOnSurfaceVariant).apply {

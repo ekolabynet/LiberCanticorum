@@ -65,7 +65,7 @@ from PySide6.QtWidgets import (QApplication, QCheckBox, QColorDialog, QComboBox,
 
 APP_NAME = "Liber Canticorum"
 APP_MOTTO = "wolny śpiewnik liturgiczny dla muzyków, chórów i wspólnot Kościoła"
-VERSION = "0.65.3"
+VERSION = "0.65.4"
 # Linie wydań: parzysta druga liczba (0.64, 0.66…) – wersja stabilna, tylko poprawki błędów;
 # nieparzysta (0.65, 0.67…) – wersja rozwojowa z nowymi funkcjami do wypróbowania.
 VERSION_LINE = "stabilna" if int(VERSION.split(".")[1]) % 2 == 0 else "rozwojowa"
@@ -373,6 +373,49 @@ def phone_positions(czesci, uwagi):
                     item['fragmenty'] = n['fragmenty']
             pos.append(item)
     return pos
+
+
+def set_for_package(nazwa, data, meta, czesci, uwagi):
+    """Występ do paczki: nazwa, data, rodzaj, godzina, miejsce, okres, okazja i pozycje (albo None, gdy pusty)."""
+    meta = meta or {}
+    pos = phone_positions(czesci or {}, uwagi or {})
+    if not pos:
+        return None
+    return {'nazwa': nazwa or meta.get('nazwa') or _ui("Zestaw"), 'data': data or meta.get('data') or '',
+            'rodzaj': meta.get('rodzaj') or 'msza', 'godzina': meta.get('godzina') or '',
+            'miejsce': (meta.get('miejsce') or '').strip().rstrip(',;'), 'okres': meta.get('okres') or '',
+            'okazja': meta.get('nazwa') or '', 'pozycje': pos}
+
+
+def set_from_package(z, mapa):
+    """Występ z paczki → (nazwa, data, dane zestawu) do zapisanych występów; mapa: nr pieśni w paczce → id w bazie."""
+    czesci, uwagi = {}, {}
+    for p in z.get('pozycje') or []:
+        if not isinstance(p, dict):
+            continue
+        part = p.get('czesc') or FREE_PART
+        if p.get('piesn') is None:
+            fr = p.get('fragment')
+            if not (isinstance(fr, dict) and fr.get('tekst')):
+                continue
+            sid, n = TEXT_SID, {'fragment': fr}
+        else:
+            sid = mapa.get(p.get('piesn'))
+            if sid is None:
+                continue
+            n = {k: v for k, v in (p.get('uwagi') or {}).items() if k in dict(NOTE_FIELDS)}
+            if isinstance(p.get('dzien'), dict):
+                n['dzien'] = {k: v for k, v in p['dzien'].items() if k != 'tytul'}
+            if isinstance(p.get('fragmenty'), list):
+                n['fragmenty'] = p['fragmenty']
+        czesci.setdefault(part, []).append(sid)
+        uwagi.setdefault(part, []).append(n)
+    if not czesci:
+        return None
+    meta = {'rodzaj': str(z.get('rodzaj') or 'msza')[:20], 'nazwa': str(z.get('okazja') or '')[:200],
+            'data': str(z.get('data') or '')[:10], 'godzina': str(z.get('godzina') or '')[:5],
+            'miejsce': str(z.get('miejsce') or '')[:200], 'okres': str(z.get('okres') or '')[:60]}
+    return str(z.get('nazwa') or _ui("Zestaw"))[:200], meta['data'], {'meta': meta, 'czesci': czesci, 'uwagi': uwagi}
 
 
 PHONE_SKIP_EXT = ('.mp4', '.m4v', '.webm', '.mkv', '.avi', '.mov', '.wmv')   # filmy – nie na telefon
@@ -8747,6 +8790,8 @@ class MainWindow(QMainWindow):
         if not res:
             return
         ids, opt = res
+        if opt.pop('with_sets', False):
+            opt['sets'] = self.saved_sets_for_package(ids) or None
         name = self.db.get(ids[0])['title'] if len(ids) == 1 else f"Pieśni ({len(ids)})"
         last = self.settings.value("lcpak_dir", os.path.expanduser("~"))
         path, _ = QFileDialog.getSaveFileName(self, "Zapisz paczkę pieśni",
@@ -8783,10 +8828,12 @@ class MainWindow(QMainWindow):
         if not ids:
             QMessageBox.information(self, APP_NAME, _ui("Zestaw jest pusty – najpierw dodaj pieśni."))
             return
-        pos = phone_positions(self._set_parts(), self.setlist.all_notes(True))
         title = self.mass_title()
-        zestaw = {'nazwa': title, 'data': self.m_date.date().toString("yyyy-MM-dd"), 'rodzaj': self.set_kind(),
-                  'pozycje': pos}
+        zestaw = set_for_package(title, self.m_date.date().toString("yyyy-MM-dd"), self.mass_meta(),
+                                 self._set_parts(), self.setlist.all_notes(True))
+        if not zestaw:
+            QMessageBox.information(self, APP_NAME, _ui("Zestaw jest pusty – najpierw dodaj pieśni."))
+            return
         if not path:
             last = self.settings.value("lcpak_dir", os.path.expanduser("~"))
             path, _ = QFileDialog.getSaveFileName(self, _ui("Zapisz paczkę na telefon"),
@@ -8813,6 +8860,32 @@ class MainWindow(QMainWindow):
             "komunikator, Dysk Google) i otwórz w aplikacji Liber Canticorum na Androidzie: „Otwórz w…”.",
             a=path, b=st['piesni'], c=st['pliki'], d=pk._human(st['bajty'])))
         return path
+
+    def saved_sets_for_package(self, ids=None):
+        """Zapisane występy do paczki (z datą, godziną, miejscem); ids – tylko występy z którąś z tych pieśni."""
+        want = set(ids) if ids is not None else None
+        sets = []
+        for z in self.db.sets():
+            d = (self.db.get_set(z['id']) or {}).get('dane') or {}
+            if want is not None and not any(sid in want for l_ in (d.get('czesci') or {}).values() for sid in l_):
+                continue
+            s_ = set_for_package(z['nazwa'], z['data'], d.get('meta'), d.get('czesci'), d.get('uwagi'))
+            if s_:
+                sets.append(s_)
+        return sets
+
+    def import_sets(self, pkg, mapa):
+        """Występy z paczki → zapisane występy (bez powtórzeń: ta sama nazwa i data). Zwraca liczbę dodanych."""
+        have = {((z['nazwa'] or '').strip(), z['data'] or '') for z in self.db.sets()}
+        n = 0
+        for z in pkg.zestawy:
+            r = set_from_package(z, mapa)
+            if not r or (r[0].strip(), r[1]) in have:
+                continue
+            self.db.save_set(None, r[0], r[1], r[2])
+            have.add((r[0].strip(), r[1]))
+            n += 1
+        return n
 
     def prepare_phone_scores(self, ids):
         """Pliki MuseScore (.mscz, .mscx) w pieśniach: MusicXML (nuty z akordami i zwrotkami w telefonie), PDF i MIDI
@@ -8870,14 +8943,7 @@ class MainWindow(QMainWindow):
         if not ids:
             QMessageBox.information(self, APP_NAME, _ui("Baza jest pusta."))
             return
-        sets = []
-        for z in self.db.sets():
-            d = (self.db.get_set(z['id']) or {}).get('dane') or {}
-            meta = d.get('meta') or {}
-            pos = phone_positions(d.get('czesci') or {}, d.get('uwagi') or {})
-            if pos:
-                sets.append({'nazwa': z['nazwa'] or meta.get('nazwa') or _ui("Zestaw"), 'data': z['data'] or '',
-                             'rodzaj': meta.get('rodzaj') or 'msza', 'pozycje': pos})
+        sets = self.saved_sets_for_package()
         if not path:
             last = self.settings.value("lcpak_dir", os.path.expanduser("~"))
             name = f"{APP_NAME} – baza na telefon {datetime.date.today().isoformat()}"
@@ -8969,6 +9035,12 @@ class MainWindow(QMainWindow):
             finally:
                 QApplication.restoreOverrideCursor()
                 pd.close()
+            n_sets = 0
+            if pkg.zestawy and rep.get('mapa') and QMessageBox.question(self, APP_NAME, _ui_t(
+                    "Paczka ma też występy: {a}. Dodać je do zapisanych występów (Kalendarz)?\n\n"
+                    "Występy o tej samej nazwie i dacie, które już są w bazie, zostaną pominięte.",
+                    a=len(pkg.zestawy))) == QMessageBox.Yes:
+                n_sets = self.import_sets(pkg, rep['mapa'])
         finally:
             pkg.close()
         self.pilot_invalidate()
@@ -8984,6 +9056,8 @@ class MainWindow(QMainWindow):
         if rep['pominiete']:
             msg += ("\n\nPominięte pliki (rodzaj, którego program nie przyjmuje z paczek – np. programy, skrypty):\n  "
                     + "\n  ".join(rep['pominiete'][:12]))
+        if n_sets:
+            msg += _ui_t("\n\nDodane występy: {a} (Kalendarz).", a=n_sets)
         msg += "\n\nPrzed importem zapisano kopię bazy (Plik → Cofnij ostatnie zmiany w bazie)."
         QMessageBox.information(self, "Import paczki pieśni", msg)
 

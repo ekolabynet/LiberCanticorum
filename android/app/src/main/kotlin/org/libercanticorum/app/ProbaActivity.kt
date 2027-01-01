@@ -2,6 +2,11 @@
 package org.libercanticorum.app
 
 import android.annotation.SuppressLint
+import android.graphics.Bitmap
+import android.graphics.Color
+import android.graphics.pdf.PdfRenderer
+import android.os.ParcelFileDescriptor
+import android.widget.ImageView
 import android.content.Context
 import android.content.Intent
 import android.media.MediaPlayer
@@ -143,8 +148,14 @@ class ProbaActivity : BazaActivity() {
             loadUrl("file:///android_asset/nuty/nuty.html")
             web = this
         } else ScrollView(this).apply {
-            glownaGlosy = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(context, 16), dp(context, 16), dp(context, 16), dp(context, 16)) }
-            addView(glownaGlosy)
+            val l = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+            addView(l)
+            val pdf = pdfPiesni()
+            if (pdf != null) nutyPdf(l, pdf)          // nuty PDF tej pieśni – na środku (bez kursora)
+            else {
+                glownaGlosy = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(context, 16), dp(context, 16), dp(context, 16), dp(context, 16)) }
+                l.addView(glownaGlosy)
+            }
         }
 
         // dół: odtwarzacz
@@ -200,6 +211,46 @@ class ProbaActivity : BazaActivity() {
         else panelGlosy.addView(tekst("Przygotowuję głosy z nut…", MR.style.TextAppearance_Material3_BodyMedium, MR.attr.colorOnSurfaceVariant))
     }
 
+    // ---------- nuty PDF (próba z pliku MIDI) ----------
+
+    /** Plik PDF z nutami tej pieśni (z paczki), jeśli jest. */
+    private fun pdfPiesni(): File? {
+        val idx = intent.getIntExtra("piesn", -1)
+        if (idx < 0) return null
+        return runCatching {
+            Paczka(File(intent.getStringExtra("paczka") ?: "")).use { p ->
+                p.songs.firstOrNull { it.index == idx }?.nuty()?.firstOrNull()?.let { (_, ref) -> Biblioteka(this).plik(p, ref, "pdf") }
+            }
+        }.getOrNull()
+    }
+
+    /** Strony PDF jedna pod drugą, na szerokość ekranu (w tle; najwyżej 12 stron). */
+    private fun nutyPdf(l: LinearLayout, f: File) {
+        val szer = resources.displayMetrics.widthPixels.coerceIn(480, 1600)
+        Thread {
+            runCatching {
+                ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_READ_ONLY).use { fd ->
+                    PdfRenderer(fd).use { r ->
+                        for (i in 0 until minOf(r.pageCount, 12)) {
+                            val bmp = r.openPage(i).use { s ->
+                                val w = szer; val hgt = (w.toLong() * s.height / s.width.coerceAtLeast(1)).toInt().coerceIn(1, w * 3)
+                                Bitmap.createBitmap(w, hgt, Bitmap.Config.ARGB_8888).also { b ->
+                                    b.eraseColor(Color.WHITE); s.render(b, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                                }
+                            }
+                            runOnUiThread {
+                                if (!isDestroyed) l.addView(ImageView(this).apply {
+                                    setImageBitmap(bmp); adjustViewBounds = true
+                                    contentDescription = "Nuty, strona ${i + 1}"
+                                }, LinearLayout.LayoutParams(-1, -2))
+                            }
+                        }
+                    }
+                }
+            }.onFailure { e -> runOnUiThread { Toast.makeText(this, "Nie udało się pokazać nut PDF: ${e.message}", Toast.LENGTH_LONG).show() } }
+        }.start()
+    }
+
     // ---------- most do strony z nutami ----------
 
     inner class Most {
@@ -228,8 +279,12 @@ class ProbaActivity : BazaActivity() {
 
     private fun rodzaj(g: Midi.Glos) = nazwy[g.nr] ?: g.rodzaj
     private fun nazwa(g: Midi.Glos) = rodzaj(g).let { r -> if (r.isNotEmpty() && (nazwy.containsKey(g.nr) || g.nazwa.startsWith("Głos"))) Midi.NAZWY[r] ?: g.nazwa else g.nazwa }
-    private fun etykieta(g: Midi.Glos) = rodzaj(g).ifEmpty { g.nazwa.take(8) }
-    private fun kluczGlosu(g: Midi.Glos) = rodzaj(g).ifEmpty { "#${g.nr}" }
+    private fun etykieta(g: Midi.Glos): String {
+        val e = rodzaj(g).ifEmpty { g.nazwa.take(8) }
+        val takie = melodyczne().filter { rodzaj(it).ifEmpty { it.nazwa.take(8) } == e }
+        return if (takie.size > 1) e + (takie.indexOf(g) + 1) else e        // dwa soprany: S1, S2
+    }
+    private fun kluczGlosu(g: Midi.Glos) = etykieta(g).takeIf { rodzaj(g).isNotEmpty() } ?: "#${g.nr}"
     private fun melodyczne() = midi?.glosy?.filter { it.kanal != 9 }.orEmpty()
     private fun mojGlos() = melodyczne().firstOrNull { kluczGlosu(it) == moj }
 
@@ -577,8 +632,9 @@ class ProbaActivity : BazaActivity() {
                 .putExtra("sha", ref.sha256).putExtra("rozmiar", ref.rozmiar).putExtra("nazwa", nazwa).putExtra("tytul", tytul))
 
         /** Próba z samego pliku MIDI. */
-        fun zPaczki(ctx: Context, p: Paczka, ref: Ref, nazwa: String, tytul: String) = ctx.startActivity(
+        fun zPaczki(ctx: Context, p: Paczka, ref: Ref, nazwa: String, tytul: String, piesn: Int = -1) = ctx.startActivity(
             Intent(ctx, ProbaActivity::class.java).putExtra("typ", "midi").putExtra("paczka", p.file.absolutePath).putExtra("ref", ref.plik)
-                .putExtra("sha", ref.sha256).putExtra("rozmiar", ref.rozmiar).putExtra("nazwa", nazwa).putExtra("tytul", tytul))
+                .putExtra("sha", ref.sha256).putExtra("rozmiar", ref.rozmiar).putExtra("nazwa", nazwa).putExtra("tytul", tytul)
+                .putExtra("piesn", piesn))
     }
 }

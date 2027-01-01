@@ -201,6 +201,8 @@ class Package:
             raise PackageError("Lista pieśni w paczce jest uszkodzona.")
         self.rejected = []                          # pliki pominięte (rodzaj, którego program nie przyjmuje)
         self.songs = [self._song(r, i) for i, r in enumerate(raw) if isinstance(r, dict)]
+        zs = m.get('zestawy')                        # występy (paczki na telefon; od 0.65.4 także zwykły eksport)
+        self.zestawy = [z for z in zs if isinstance(z, dict)][:500] if isinstance(zs, list) else []
 
     def _ref(self, r):
         """Odwołanie do pliku w paczce – tylko istniejący plik spoza manifestu, z sumą kontrolną."""
@@ -299,6 +301,7 @@ def apply_package(db, pkg, chosen, default_cfg, bg_dir, merge_fn=None, progress=
                 db.save(song)
                 rep['nowe'].append(song['title'])
             sid = song['id']
+            rep.setdefault('mapa', {}).setdefault(sg.get('_idx'), sid)     # pieśń z paczki → pieśń w bazie (do występów)
             if not src or src['_idx'] in done:          # pieśń rozdzielona w przeglądzie: pliki tylko do pierwszej części
                 continue
             done.add(src['_idx'])
@@ -405,7 +408,8 @@ def export_dialog(db, preselected, parent=None):
     o_att = QCheckBox("Nuty, nagrania i inne załączniki")
     o_der = QCheckBox("Gotowe podglądy nut z MuseScore (PDF, MIDI) – na drugim komputerze MuseScore nie będzie potrzebny")
     o_ver = QCheckBox("Inne wersje tekstu")
-    for o in (o_att, o_der, o_ver):
+    o_set = QCheckBox("Zapisane występy z tymi pieśniami (kolejność, uwagi, data, godzina, miejsce)")
+    for o in (o_att, o_der, o_ver, o_set):
         o.setChecked(True)
         lay.addWidget(o)
     o_att.toggled.connect(o_der.setEnabled)
@@ -423,4 +427,4 @@ def export_dialog(db, preselected, parent=None):
     # kolejność jak na liście bazy (alfabetycznie)
     ids.sort(key=lambda i: items[i][0].lower())
     return ids, {'attachments': o_att.isChecked(), 'derived': o_att.isChecked() and o_der.isChecked(),
-                 'versions': o_ver.isChecked()}
+                 'versions': o_ver.isChecked(), 'with_sets': o_set.isChecked()}

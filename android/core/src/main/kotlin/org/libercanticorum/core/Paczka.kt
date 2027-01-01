@@ -133,7 +133,8 @@ class Paczka(val file: File) : Closeable {
                 fragment = frag,
             )
         }
-        return if (pos.isEmpty()) null else Zestaw(z["nazwa"].text(300).ifBlank { "Zestaw" }, z["data"].text(20), z["rodzaj"].text(20), pos)
+        return if (pos.isEmpty()) null else Zestaw(z["nazwa"].text(300).ifBlank { "Zestaw" }, z["data"].text(20), z["rodzaj"].text(20), pos,
+            godzina = z["godzina"].text(10), miejsce = z["miejsce"].text(300), okres = z["okres"].text(100), okazja = z["okazja"].text(300))
     }
 
     private fun fragment(f: Map<String, Any?>): Fragment? {

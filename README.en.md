@@ -1,6 +1,6 @@
 <p align="center"><img src="program/ikony/liber_canticorum_128.png" width="128" alt="Liber Canticorum"></p>
 
-# Liber Canticorum 0.65.3
+# Liber Canticorum 0.65.4
 
 > **Release lines:** an even second number (0.64, 0.66…) is the **stable** line – bug fixes only; an odd one (0.65, 0.67…) is the **development** line with new features to try.
 *A free liturgical songbook for musicians, choirs and Church communities*
@@ -228,7 +228,7 @@ to a song; they appear in the plan, the PDFs, the phone remote and the study mat
 
 ## Installation
 
-Unpack `LiberCanticorum_0.65.3.zip` and run:
+Unpack `LiberCanticorum_0.65.4.zip` and run:
 - Windows: `Liber Canticorum.bat` (Python from python.org with “Add python.exe to PATH” is required),
 - Linux: `Liber Canticorum.desktop` or `program/start.sh` (Debian/Ubuntu may need `sudo apt install python3-venv libportaudio2`),
 - macOS: `Liber Canticorum.command`.

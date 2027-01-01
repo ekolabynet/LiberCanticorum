@@ -2293,6 +2293,8 @@
   "Baza jest pusta.": "Hifadhidata ni tupu.",
   "Brak MuseScore – pliki MuseScore trafią do paczki bez MusicXML i PDF (Ustawienia → MuseScore).": "Hakuna MuseScore – faili za MuseScore zitaingia kwenye kifurushi bila MusicXML na PDF (Mipangilio → MuseScore).",
   "MuseScore przygotowuje nuty na telefon (MusicXML, PDF, MIDI)…": "MuseScore inaandaa nota kwa simu (MusicXML, PDF, MIDI)…",
-  "Pomiń": "Ruka"
+  "Pomiń": "Ruka",
+  "Paczka ma też występy: {a}. Dodać je do zapisanych występów (Kalendarz)?\n\nWystępy o tej samej nazwie i dacie, które już są w bazie, zostaną pominięte.": "Kifurushi kina pia maonyesho: {a}. Uyaongeze kwenye maonyesho yaliyohifadhiwa (Kalenda)?\n\nMaonyesho yenye jina na tarehe ileile ambayo tayari yapo kwenye maktaba yataachwa.",
+  "\n\nDodane występy: {a} (Kalendarz).": "\n\nMaonyesho yaliyoongezwa: {a} (Kalenda)."
  }
 }

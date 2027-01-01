@@ -115,7 +115,7 @@ class MainActivity : BazaActivity() {
 
     /** Najnowszy występ (według daty) ze wszystkich paczek – lista (zestaw) albo od razu nuty (występ). */
     private fun ostatniZestaw(nuty: Boolean) {
-        val w = KalendarzActivity.wystepy(bib).firstOrNull { !it.minal } ?: KalendarzActivity.wystepy(bib).lastOrNull { it.minal }
+        val w = KalendarzActivity.wystepy(bib, this).firstOrNull { !it.minal } ?: KalendarzActivity.wystepy(bib, this).lastOrNull { it.minal }
         if (w == null) { Toast.makeText(this, "Nie ma jeszcze żadnego występu – otwórz paczkę na występ.", Toast.LENGTH_LONG).show(); return }
         val cls = if (nuty) WystepActivity::class.java else ZestawActivity::class.java
         startActivity(Intent(this, cls).putExtra("paczka", w.plik.absolutePath).putExtra("zestaw", w.zestaw))

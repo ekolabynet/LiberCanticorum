@@ -110,9 +110,12 @@ class PiesnActivity : BazaActivity() {
             naglowek("Odsłuch")
             midi.forEach { (nazwa, ref) -> przycisk("▶  🎹 $nazwa") { b -> graj(b, paczka, ref, nazwa) } }
             nagrania.forEach { (nazwa, ref) -> przycisk("▶  🎧 $nazwa") { b -> graj(b, paczka, ref, nazwa) } }
-            midi.forEach { (nazwa, ref) ->
+            if (xmle.isNotEmpty()) {                    // są nuty MusicXML – próba na nutach z kursorem
+                val (xn, xr) = xmle.first()
+                przycisk("🎚  Próba – nauka głosów na nutach", "wypelniony") { _ -> ProbaActivity.nuty(this, paczka, xn, xr, piesn.title) }
+            } else midi.forEach { (nazwa, ref) ->
                 przycisk("🎚  Próba – nauka głosów" + if (midi.size > 1) " ($nazwa)" else "", "wypelniony") { _ ->
-                    ProbaActivity.zPaczki(this, paczka, ref, nazwa, piesn.title)
+                    ProbaActivity.zPaczki(this, paczka, ref, nazwa, piesn.title, piesn.index)
                 }
             }
         }
@@ -132,7 +135,7 @@ class PiesnActivity : BazaActivity() {
                 }
                 ms.midi().forEach { (nazwa, ref) ->
                     przycisk("▶  🎹 $nazwa") { b -> graj(b, m, ref, nazwa) }
-                    przycisk("🎚  Próba – nauka głosów ($nazwa)") { _ -> ProbaActivity.zPaczki(this, m, ref, nazwa, piesn.title) }
+                    przycisk("🎚  Próba – nauka głosów ($nazwa)") { _ -> ProbaActivity.zPaczki(this, m, ref, nazwa, piesn.title, ms.index) }
                 }
                 ms.nagrania().forEach { (nazwa, ref) -> przycisk("▶  🎧 $nazwa") { b -> graj(b, m, ref, nazwa) } }
                 ms.zalaczniki.filter { it.ext in setOf("mscz", "mscx") }.forEach { z ->
