@@ -3,6 +3,7 @@
 # APK: zakładka Actions → najnowsze „Android APK” → Artifacts → LiberCanticorum-android.
 # Klucz podpisu (debug) jest przechowywany w pamięci podręcznej GitHuba, żeby kolejne wersje instalowały się
 # na poprzednią bez odinstalowywania (dopóki pamięć podręczna istnieje – GitHub usuwa ją po 7 dniach bez budowania).
+# Odcisk klucza jest w podsumowaniu każdego budowania – ten sam odcisk = aktualizacja bez odinstalowywania.
 name: Android APK
 
 on:
@@ -32,8 +33,17 @@ jobs:
         id: klucz
         uses: actions/cache@v4
         with:
-          path: ~/.android/debug.keystore
-          key: liber-canticorum-debug-keystore-v1
+          path: ~/lc-klucz/debug.keystore
+          key: liber-canticorum-debug-keystore-v2
+      - name: Utwórz klucz, jeśli nie ma go w pamięci podręcznej
+        working-directory: .
+        run: |
+          mkdir -p ~/lc-klucz
+          if [ ! -f ~/lc-klucz/debug.keystore ]; then
+            keytool -genkeypair -keystore ~/lc-klucz/debug.keystore -storepass android -keypass android \
+              -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+          fi
+          echo "LC_DEBUG_KEYSTORE=$HOME/lc-klucz/debug.keystore" >> "$GITHUB_ENV"
       - name: Testy rdzenia (paczka, zestaw, wyszukiwanie)
         run: |
           set -o pipefail
@@ -45,7 +55,7 @@ jobs:
       - name: Odcisk klucza podpisu (do porównania między wersjami)
         working-directory: .
         run: |
-          odcisk=$(keytool -list -v -keystore ~/.android/debug.keystore -storepass android 2>/dev/null | grep -m1 "SHA256:" | sed 's/.*SHA256: *//')
+          odcisk=$(keytool -list -v -keystore ~/lc-klucz/debug.keystore -storepass android 2>/dev/null | grep -m1 "SHA256:" | sed 's/.*SHA256: *//')
           echo "::notice::Klucz podpisu SHA256 ${odcisk:-BRAK}; z pamięci podręcznej: ${{ steps.klucz.outputs.cache-hit || 'nie' }}"
       - name: Błędy jako komunikaty (widoczne w podsumowaniu)
         if: failure()

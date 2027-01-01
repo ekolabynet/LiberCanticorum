@@ -16,6 +16,17 @@ android {
         versionName = "0.3.0"
     }
 
+    // Stały klucz wersji testowej z GitHuba (ścieżka w LC_DEBUG_KEYSTORE), żeby kolejne wersje
+    // instalowały się na poprzednią. Bez tej zmiennej – zwykły klucz testowy komputera.
+    System.getenv("LC_DEBUG_KEYSTORE")?.let { sciezka ->
+        signingConfigs.getByName("debug") {
+            storeFile = file(sciezka)
+            storePassword = "android"
+            keyAlias = "androiddebugkey"
+            keyPassword = "android"
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = false
