@@ -222,8 +222,13 @@ class PiesnActivity : BazaActivity() {
     }
 
     override fun onCreateOptionsMenu(menu: Menu): Boolean {
-        menu.add(0, 1, 0, "Szukaj nut w MuseScore")
-        menu.add(0, 2, 1, "Ustawienia")
+        if (intent.getIntExtra("zz", -1) >= 0) {             // z zestawu: przełączanie pieśni
+            menu.add(0, 11, 0, "◀").setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS)
+            menu.add(0, 12, 0, "▶").setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS)
+        }
+        menu.add(0, 3, 1, "Dodaj do występu…")
+        menu.add(0, 1, 1, "Szukaj nut w MuseScore")
+        menu.add(0, 2, 2, "Ustawienia")
         return true
     }
 
@@ -231,6 +236,9 @@ class PiesnActivity : BazaActivity() {
         when (item.itemId) {
             1 -> SzukajActivity.szukajWMuseScore(this, piesn.title)
             2 -> startActivity(Intent(this, UstawieniaActivity::class.java))
+            3 -> DoWystepu.piesn(this, paczka.file, piesn.index, piesn.title)
+            11 -> ProbaActivity.sasiednia(this, -1)
+            12 -> ProbaActivity.sasiednia(this, 1)
             else -> return super.onOptionsItemSelected(item)
         }
         return true

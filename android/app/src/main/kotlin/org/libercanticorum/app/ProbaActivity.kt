@@ -122,7 +122,9 @@ class ProbaActivity : BazaActivity() {
         val tytul = intent.getStringExtra("tytul") ?: ""
         val nazwa = intent.getStringExtra("nazwa") ?: ""
         title = tytul.ifBlank { nazwa.ifBlank { "Nuty" } }
-        supportActionBar?.subtitle = nazwa
+        supportActionBar?.subtitle = if (intent.getIntExtra("zz", -1) >= 0)
+            "${intent.getIntExtra("zpoz", 0) + 1}/${intent.getIntExtra("zile", 0)}" + intent.getStringExtra("zczesc")?.ifBlank { null }?.let { " · $it" }.orEmpty()
+        else nazwa
         klucz = Szukaj.fold(tytul.ifBlank { nazwa })
         xmlTryb = intent.getStringExtra("typ") == "xml"
 
@@ -851,15 +853,31 @@ class ProbaActivity : BazaActivity() {
     private fun mmss(ms: Int) = "%d:%02d".format(ms / 60000, ms / 1000 % 60)
 
     override fun onCreateOptionsMenu(menu: Menu): Boolean {
-        menu.add(0, 1, 0, "Głosy").setShowAsAction(MenuItem.SHOW_AS_ACTION_IF_ROOM)
-        menu.add(0, 2, 1, "Ustawienia").setShowAsAction(MenuItem.SHOW_AS_ACTION_IF_ROOM)
+        if (intent.getIntExtra("zz", -1) >= 0) {
+            menu.add(0, 11, 0, "◀").setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS)
+            menu.add(0, 12, 1, "▶").setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS)
+        }
+        menu.add(0, 1, 2, "Głosy")
+        menu.add(0, 2, 3, "Ustawienia")
+        menu.add(0, 13, 4, "Okno pieśni (tekst, pliki)")
         return true
     }
 
     override fun onOptionsItemSelected(item: MenuItem): Boolean = when (item.itemId) {
         1 -> { szuflady.openDrawer(Gravity.START); true }
         2 -> { szuflady.openDrawer(Gravity.END); true }
+        11 -> { sasiednia(this, -1); true }
+        12 -> { sasiednia(this, 1); true }
+        13 -> { otworzOknoPiesni(); true }
         else -> super.onOptionsItemSelected(item)
+    }
+
+    private fun otworzOknoPiesni() {
+        val plik = intent.getStringExtra("paczka") ?: return
+        val idx = intent.getIntExtra("piesn", -1).takeIf { it >= 0 } ?: runCatching {
+            Paczka(File(plik)).use { p -> p.songs.firstOrNull { s -> s.zalaczniki.any { it.ref.plik == intent.getStringExtra("ref") || it.xml?.plik == intent.getStringExtra("ref") } }?.index }
+        }.getOrNull() ?: return Toast.makeText(this, "Nie znaleziono pieśni.", Toast.LENGTH_SHORT).show()
+        startActivity(Intent(this, PiesnActivity::class.java).putExtra("paczka", plik).putExtra("piesn", idx))
     }
 
     override fun onPause() {
@@ -875,6 +893,47 @@ class ProbaActivity : BazaActivity() {
     }
 
     companion object {
+        /**
+         * Pozycja [i] zestawu [zi] w oknie nut (MusicXML, a gdy go nie ma – MIDI z nutami PDF), z przełączaniem pieśni
+         * zestawu ◀ ▶; pieśń bez MusicXML i MIDI – okno pieśni. Zwraca false, gdy pozycja nie jest pieśnią.
+         */
+        fun zZestawu(ctx: Context, plik: File, zi: Int, i: Int): Boolean = runCatching {
+            Paczka(plik).use { p ->
+                val z = p.zestawy.getOrNull(zi) ?: return false
+                val poz = z.pozycje.getOrNull(i) ?: return false
+                val s = poz.piesn?.let { p.songs.getOrNull(it) } ?: return false
+                val x = s.musicxml().firstOrNull(); val m = s.midi().firstOrNull()
+                val it = when {
+                    x != null -> Intent(ctx, ProbaActivity::class.java).putExtra("typ", "xml").putExtra("ref", x.second.plik)
+                        .putExtra("sha", x.second.sha256).putExtra("rozmiar", x.second.rozmiar).putExtra("nazwa", x.first)
+                    m != null -> Intent(ctx, ProbaActivity::class.java).putExtra("typ", "midi").putExtra("ref", m.second.plik)
+                        .putExtra("sha", m.second.sha256).putExtra("rozmiar", m.second.rozmiar).putExtra("nazwa", m.first).putExtra("piesn", s.index)
+                    else -> Intent(ctx, PiesnActivity::class.java).putExtra("piesn", s.index).putExtra("zestaw", zi).putExtra("poz", i)
+                }
+                ctx.startActivity(it.putExtra("paczka", plik.absolutePath).putExtra("tytul", s.title)
+                    .putExtra("zz", zi).putExtra("zpoz", i).putExtra("zile", z.pozycje.size).putExtra("zczesc", poz.czesc))
+                true
+            }
+        }.getOrDefault(false)
+
+        /** Pierwsza pieśń zestawu w oknie nut. */
+        fun odPoczatku(ctx: Context, plik: File, zi: Int) {
+            val n = runCatching { Paczka(plik).use { it.zestawy.getOrNull(zi)?.pozycje?.size ?: 0 } }.getOrDefault(0)
+            if ((0 until n).none { zZestawu(ctx, plik, zi, it) })
+                Toast.makeText(ctx, "W tym występie nie ma pieśni.", Toast.LENGTH_SHORT).show()
+        }
+
+        /** Sąsiednia pieśń zestawu (pomija same teksty); true – przełączono. */
+        fun sasiednia(a: android.app.Activity, d: Int): Boolean {
+            val zi = a.intent.getIntExtra("zz", -1); if (zi < 0) return false
+            val plik = File(a.intent.getStringExtra("paczka") ?: return false)
+            val n = a.intent.getIntExtra("zile", 0)
+            var j = a.intent.getIntExtra("zpoz", 0) + d
+            while (j in 0 until n) { if (zZestawu(a, plik, zi, j)) { a.finish(); a.overridePendingTransition(0, 0); return true }; j += d }
+            Toast.makeText(a, if (d > 0) "To ostatnia pieśń występu." else "To pierwsza pieśń występu.", Toast.LENGTH_SHORT).show()
+            return false
+        }
+
         /** Nuty z MusicXML (z odtwarzaniem, głosami i kursorem). */
         fun nuty(ctx: Context, p: Paczka, nazwa: String, ref: Ref, tytul: String) = ctx.startActivity(
             Intent(ctx, ProbaActivity::class.java).putExtra("typ", "xml").putExtra("paczka", p.file.absolutePath).putExtra("ref", ref.plik)

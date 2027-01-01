@@ -8,6 +8,18 @@ i nauki. Działa bez internetu.
 Kolejne wersje z GitHuba instalują się na poprzednią bez odinstalowywania (od budowania ze stałym kluczem, styczeń 2027).
 Odcisk klucza jest w podsumowaniu każdego budowania w zakładce Actions.
 
+## Wersja 0.11.0: kategorie, nuty zestawu bez strony „Występ”, import do występu
+
+- **Utwory – grupowanie do wyboru** (menu „Grupuj według…”): **Kategorie** (domyślnie; zwijane drzewo: Części stałe,
+  Okresy liturgiczne w kolejności roku, Pieśni, Śpiewniki – z pól kategoria i śpiewnik z programu na komputerze),
+  tagi, śpiewnik pochodzenia, alfabet. Filtry obejmują też kategorie.
+- **Bez strony „Występ”:** pieśń w zestawie otwiera **okno nut** (organista, chórzysta, dyrygent) – z MusicXML,
+  a gdy go nie ma: MIDI z nutami PDF; u góry **◀ ▶ – poprzednia i następna pieśń zestawu** (teksty pomijane) i numer
+  pozycji z częścią Mszy. Pieśń bez MusicXML i MIDI – okno pieśni (też z ◀ ▶). „▶ Nuty” – od pierwszej pieśni.
+- **Import do występu:** pobrany plik (MusicXML, PDF, MIDI…) – „Nowa pieśń i do występu…”; paczka z występami –
+  „Do występu…”; w oknie pieśni – „Dodaj do występu…”. Do **istniejącego** występu z kalendarza (z paczki z komputera –
+  do jego kopii) albo do **nowego**; potem wybór części i okno zmiany występu.
+
 ## Wersja 0.10.0: ekran startowy – Utwory i Kalendarz; zwięzła lista utworów
 
 - **Ekran startowy: dwa działy** – **Utwory** (baza, teksty, nuty, pobrane) i **Kalendarz** (terminy, zestawy,

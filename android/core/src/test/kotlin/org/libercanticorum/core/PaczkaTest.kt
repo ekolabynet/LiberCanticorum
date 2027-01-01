@@ -377,3 +377,18 @@ class AkordyTest {
         assertEquals(listOf("A", "D", "E", "A"), Akordy.zMidi(z).map { t -> t.joinToString(" ") { Akordy.nazwa(it.second) } })
     }
 }
+
+class KategorieTest {
+    private fun p(k: String, s: String = "") = Piesn(0, "Tytuł", "", "", "", "", "", true, emptyList(), k, s)
+
+    @Test fun drzewoKategorii() {
+        assertEquals(listOf(listOf("Okresy liturgiczne", "Adwent"), listOf("Śpiewniki", "Siedlecki")),
+            Kategorie.sciezki(p("Adwent", "Siedlecki"), "kategorie", emptyList()))
+        assertEquals(listOf(listOf("Części stałe", "Części stałe Mszy")), Kategorie.sciezki(p("Części stałe Mszy"), "kategorie", emptyList()))
+        assertEquals(listOf(listOf("Pieśni", "Maryjne")), Kategorie.sciezki(p("Maryjne"), "kategorie", emptyList()))
+        assertEquals(listOf(listOf("Pieśni", "Bez kategorii")), Kategorie.sciezki(p(""), "kategorie", emptyList()))
+        assertEquals(listOf(listOf("A"), listOf("B")).size, Kategorie.sciezki(p("", "A; B"), "spiewnik", emptyList()).size)
+        assertTrue(Kategorie.porzadek(listOf("Okresy liturgiczne", "Adwent")) < Kategorie.porzadek(listOf("Okresy liturgiczne", "Wielki Post")))
+        assertTrue(Kategorie.porzadek(listOf("Części stałe", "x")) < Kategorie.porzadek(listOf("Pieśni", "Maryjne")))
+    }
+}

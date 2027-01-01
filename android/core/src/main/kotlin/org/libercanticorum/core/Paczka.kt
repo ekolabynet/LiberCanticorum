@@ -118,6 +118,8 @@ class Paczka(val file: File) : Closeable {
             uwagi = r["uwagi"].text(5000),
             zrodlo = r["zrodlo"].text(500),
             tagi = r["tagi"].text(1000),
+            kategoria = r["kategoria"].text(200).trim(),
+            spiewnik = r["spiewnik"].text(300).trim(),
             numeruj = cfg["numeruj"] as? Boolean ?: true,
             zalaczniki = att,
         )

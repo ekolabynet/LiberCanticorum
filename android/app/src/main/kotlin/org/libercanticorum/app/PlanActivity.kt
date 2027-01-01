@@ -104,8 +104,7 @@ class PlanActivity : BazaActivity() {
             1 -> { zTekstami = !zTekstami; rysuj() }
             2 -> { Ustawienia.setTekst(this, Ustawienia.tekst(this) + 2f); rysuj() }
             3 -> { Ustawienia.setTekst(this, Ustawienia.tekst(this) - 2f); rysuj() }
-            4 -> startActivity(Intent(this, WystepActivity::class.java).putExtra("paczka", paczka.file.absolutePath)
-                .putExtra("zestaw", intent.getIntExtra("zestaw", 0)))
+            4 -> ProbaActivity.odPoczatku(this, paczka.file, intent.getIntExtra("zestaw", 0))
             else -> return super.onOptionsItemSelected(item)
         }
         return true

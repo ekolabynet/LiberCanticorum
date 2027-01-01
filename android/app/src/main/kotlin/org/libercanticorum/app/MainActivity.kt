@@ -109,7 +109,7 @@ class MainActivity : BazaActivity() {
             k.setOnClickListener { startActivity(Intent(this, ZestawActivity::class.java).putExtra("paczka", najbl.plik.absolutePath).putExtra("zestaw", najbl.zestaw)) }
             skroty.addView(k)
             skroty.addView(przycisk("▶  Nuty na występ", "tonalny") {
-                startActivity(Intent(this, WystepActivity::class.java).putExtra("paczka", najbl.plik.absolutePath).putExtra("zestaw", najbl.zestaw))
+                ProbaActivity.odPoczatku(this, najbl.plik, najbl.zestaw)
             })
         }
         val sp = getSharedPreferences("start", MODE_PRIVATE)
@@ -136,8 +136,8 @@ class MainActivity : BazaActivity() {
     private fun ostatniZestaw(nuty: Boolean) {
         val w = KalendarzActivity.wystepy(bib, this).firstOrNull { !it.minal } ?: KalendarzActivity.wystepy(bib, this).lastOrNull { it.minal }
         if (w == null) { Toast.makeText(this, "Nie ma jeszcze żadnego występu – otwórz paczkę na występ.", Toast.LENGTH_LONG).show(); return }
-        val cls = if (nuty) WystepActivity::class.java else ZestawActivity::class.java
-        startActivity(Intent(this, cls).putExtra("paczka", w.plik.absolutePath).putExtra("zestaw", w.zestaw))
+        if (nuty) ProbaActivity.odPoczatku(this, w.plik, w.zestaw)
+        else startActivity(Intent(this, ZestawActivity::class.java).putExtra("paczka", w.plik.absolutePath).putExtra("zestaw", w.zestaw))
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -200,9 +200,15 @@ class MainActivity : BazaActivity() {
                 res.onSuccess { w ->
                     when (w) {
                         is Biblioteka.Wynik.Pakiet -> {
-                            MaterialAlertDialogBuilder(this).setTitle("Wczytano paczkę").setMessage(w.opis)
-                                .setPositiveButton("OK", null).show()
-                            odswiezInfo()
+                            val zest = runCatching { Paczka(w.plik).use { p -> p.zestawy.map { it.nazwa } } }.getOrDefault(emptyList())
+                            val b = MaterialAlertDialogBuilder(this).setTitle("Wczytano paczkę").setMessage(w.opis).setPositiveButton("OK", null)
+                            if (zest.isNotEmpty()) b.setNeutralButton("Do występu…") { _, _ ->      // występ z paczki – do istniejącego albo nowego
+                                if (zest.size == 1) DoWystepu.wystep(this, w.plik, 0)
+                                else MaterialAlertDialogBuilder(this).setTitle("Który występ z paczki?")
+                                    .setItems(zest.toTypedArray()) { _, k -> DoWystepu.wystep(this, w.plik, k) }.show()
+                            }
+                            b.show()
+                            odswiezInfo(); odswiezSkroty()
                         }
                         is Biblioteka.Wynik.Plik -> dokad(w)
                     }
@@ -223,6 +229,7 @@ class MainActivity : BazaActivity() {
             PiesnWybor.pokaz(this) { tytul -> if (tytul != null) dolacz(w, tytul) else w.tmp.delete() }
         }
         opcje += "Nowa pieśń „${Rozpoznaj.tytul(w.nazwa)}”" to { dolacz(w, Rozpoznaj.tytul(w.nazwa)) }
+        opcje += "Nowa pieśń i do występu… (istniejącego albo nowego)" to { dolacz(w, Rozpoznaj.tytul(w.nazwa), doWystepu = true) }
         MaterialAlertDialogBuilder(this).setTitle("Dokąd dodać „${w.nazwa}”?")
             .setItems(opcje.map { it.first }.toTypedArray()) { _, k -> opcje[k].second() }
             .setNegativeButton("Anuluj") { _, _ -> w.tmp.delete() }
@@ -230,13 +237,14 @@ class MainActivity : BazaActivity() {
             .show()
     }
 
-    private fun dolacz(w: Biblioteka.Wynik.Plik, tytul: String) {
+    private fun dolacz(w: Biblioteka.Wynik.Plik, tytul: String, doWystepu: Boolean = false) {
         runCatching { bib.dolacz(w, tytul, if (Ustawienia.celMuseScore(this) == tytul) "MuseScore" else "") }
             .onSuccess { i ->
                 Ustawienia.setCelMuseScore(this, null)
                 odswiezInfo()
                 Toast.makeText(this, "Dodano do „$tytul” – Pobrane na telefonie.", Toast.LENGTH_LONG).show()
-                startActivity(Intent(this, PiesnActivity::class.java).putExtra("paczka", bib.moje.absolutePath).putExtra("piesn", i))
+                if (doWystepu) DoWystepu.piesn(this, bib.moje, i, tytul)
+                else startActivity(Intent(this, PiesnActivity::class.java).putExtra("paczka", bib.moje.absolutePath).putExtra("piesn", i))
             }.onFailure { e ->
                 MaterialAlertDialogBuilder(this).setTitle("Nie udało się dodać").setMessage(e.message).setPositiveButton("OK", null).show()
             }

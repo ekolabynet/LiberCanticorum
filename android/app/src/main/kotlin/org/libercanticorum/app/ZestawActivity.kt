@@ -40,7 +40,7 @@ class ZestawActivity : BazaActivity() {
         val list = lista()
         val start = FrameLayout(this).apply {
             setPadding(dp(context, 16), dp(context, 12), dp(context, 16), dp(context, 4))
-            addView(przycisk("▶  Występ – nuty na cały ekran") { wystep(0) }, FrameLayout.LayoutParams(-1, -2))
+            addView(przycisk("▶  Nuty od pierwszej pieśni") { wystep(0) }, FrameLayout.LayoutParams(-1, -2))
         }
         list.addHeaderView(start, null, false)
         val lokalnyId = paczka.lokalny["id"] as? String
@@ -74,17 +74,14 @@ class ZestawActivity : BazaActivity() {
             val f = poz.fragment
             if (f != null && poz.piesn == null) {
                 MaterialAlertDialogBuilder(this).setTitle(f.label()).setMessage(org.libercanticorum.core.Teksty.plain(f.tekst))
-                    .setPositiveButton("OK", null).setNeutralButton("Pokaż w występie") { _, _ -> wystep(i) }.show()
-            } else startActivity(Intent(this, PiesnActivity::class.java).putExtra("paczka", paczka.file.absolutePath)
-                .putExtra("piesn", poz.piesn).putExtra("zestaw", intent.getIntExtra("zestaw", 0)).putExtra("poz", i))
+                    .setPositiveButton("OK", null).show()
+            } else ProbaActivity.zZestawu(this, paczka.file, intent.getIntExtra("zestaw", 0), i)
         }
         setContentView(list)
     }
 
-    private fun wystep(i: Int) {
-        startActivity(Intent(this, WystepActivity::class.java).putExtra("paczka", paczka.file.absolutePath)
-            .putExtra("zestaw", intent.getIntExtra("zestaw", 0)).putExtra("start", i))
-    }
+    /** Nuty zestawu od pierwszej pieśni – w oknie nut (organista, chórzysta, dyrygent), ◀ ▶ między pieśniami. */
+    private fun wystep(@Suppress("UNUSED_PARAMETER") i: Int) = ProbaActivity.odPoczatku(this, paczka.file, intent.getIntExtra("zestaw", 0))
 
     /** Występ zmieniony w telefonie – od razu do edycji; z paczki z komputera – najpierw kopia w telefonie. */
     private fun zmien() {
@@ -101,7 +98,7 @@ class ZestawActivity : BazaActivity() {
     }
 
     override fun onCreateOptionsMenu(menu: Menu): Boolean {
-        menu.add(0, 1, 0, "▶ Występ").setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS)
+        menu.add(0, 1, 0, "▶ Nuty").setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS)
         menu.add(0, 2, 1, "📄 Plan").setShowAsAction(MenuItem.SHOW_AS_ACTION_IF_ROOM)
         menu.add(0, 4, 2, "✎ Zmień występ")
         if (paczka.lokalny["id"] != null) menu.add(0, 5, 3, "Wyślij do komputera")

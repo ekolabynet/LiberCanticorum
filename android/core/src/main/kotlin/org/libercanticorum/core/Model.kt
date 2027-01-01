@@ -26,6 +26,9 @@ data class Piesn(
     val tagi: String,
     val numeruj: Boolean,
     val zalaczniki: List<Zalacznik>,
+    /** Kategoria (np. Adwent, Maryjne, Części stałe Mszy) i śpiewnik pochodzenia – z programu na komputerze. */
+    val kategoria: String = "",
+    val spiewnik: String = "",
 ) {
     /** Nuty do wyświetlenia: pliki PDF; gdy ich nie ma – podgląd PDF z plików MuseScore / MusicXML. */
     fun nuty(): List<Pair<String, Ref>> {

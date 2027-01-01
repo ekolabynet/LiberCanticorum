@@ -35,12 +35,13 @@ class SzukajActivity : BazaActivity() {
     private var wyniki: List<Pair<Paczka, Piesn>> = emptyList()
     /** Wiersze listy: nagłówek grupy (tag) albo pieśń. */
     private sealed class Wiersz {
-        class Grupa(val nazwa: String, val ile: Int, val zwinieta: Boolean) : Wiersz()
+        class Grupa(val nazwa: String, val ile: Int, val zwinieta: Boolean, val klucz: String = nazwa, val poziom: Int = 0) : Wiersz()
         class Utwor(val p: Paczka, val s: Piesn) : Wiersz()
     }
     private var wiersze: List<Wiersz> = emptyList()
     private val zwiniete = HashSet<String>()
     private var rozwinieteDomyslnie = false
+    private var grupuj = "kategorie"                  // kategorie (drzewo), tagi, spiewnik, alfabet
     private lateinit var adapter: BaseAdapter
     private var zapytanie = ""
     private var tryb = "teksty"
@@ -64,12 +65,12 @@ class SzukajActivity : BazaActivity() {
             "pobrane" -> if (p.rodzaj != "moje") return false
         }
         val wybraneTagi = filtry.filter { it.startsWith("tag:") }.map { it.removePrefix("tag:") }
-        return wybraneTagi.isEmpty() || tagi(s).any { it in wybraneTagi }
+        return wybraneTagi.isEmpty() || (tagi(s) + s.kategoria).any { it in wybraneTagi }
     }
 
     /** Okno filtrów: materiały pieśni i tagi z bazy; zapamiętane dla tego kafla. */
     private fun oknoFiltrow() {
-        val wszystkieTagi = paczki.flatMap { p -> p.songs.flatMap { tagi(it) } }.groupingBy { it }.eachCount()
+        val wszystkieTagi = paczki.flatMap { p -> p.songs.flatMap { tagi(it) + listOfNotNull(it.kategoria.ifBlank { null }) } }.groupingBy { it }.eachCount()
             .entries.sortedByDescending { it.value }.take(60).map { it.key }
         val pozycje = MATERIALY + wszystkieTagi.map { "tag:$it" to "🏷 $it" }
         val zazn = BooleanArray(pozycje.size) { pozycje[it].first in filtry }
@@ -114,6 +115,7 @@ class SzukajActivity : BazaActivity() {
         filtry += prefs.getStringSet("filtry:$tryb", emptySet()).orEmpty()
         zwiniete += prefs.getStringSet("zwiniete", emptySet()).orEmpty()
         rozwinieteDomyslnie = prefs.getBoolean("rozwiniete", false)
+        grupuj = prefs.getString("grupuj", "kategorie") ?: "kategorie"
         val bib = Biblioteka(this)
         for (f in listOf(File(path), bib.moje).distinct().filter { it.exists() }) {
             runCatching { Paczka(f) }.onSuccess { p -> paczki += p; indeksy += p to Szukaj.Indeks(p.songs) }
@@ -146,7 +148,7 @@ class SzukajActivity : BazaActivity() {
         list.setOnItemClickListener { _, _, pos, _ ->
             when (val w = wiersze.getOrNull(pos)) {
                 is Wiersz.Grupa -> {
-                    if (w.nazwa in zwiniete) zwiniete.remove(w.nazwa) else zwiniete += w.nazwa   // odstępstwo od stanu domyślnego
+                    if (w.klucz in zwiniete) zwiniete.remove(w.klucz) else zwiniete += w.klucz   // odstępstwo od stanu domyślnego
                     prefs.edit().putStringSet("zwiniete", HashSet(zwiniete)).apply()
                     szukaj(zapytanie)
                 }
@@ -184,16 +186,43 @@ class SzukajActivity : BazaActivity() {
         supportActionBar?.subtitle = "${wyniki.size} pieśni" + if (filtry.isNotEmpty()) " · filtry: ${filtry.size}" else ""
         wiersze = if (t.isNotBlank()) wyniki.map { Wiersz.Utwor(it.first, it.second) }      // szukanie – płaska lista
         else {
-            // grupy wg tagów (pieśń z kilkoma tagami – w kilku grupach), na końcu „Bez tagu” i „Pobrane na telefonie”
-            val grupy = LinkedHashMap<String, MutableList<Pair<Paczka, Piesn>>>()
-            wyniki.forEach { ps -> val tg = if (ps.first.rodzaj == "moje") listOf(POBRANE) else tagi(ps.second).ifEmpty { listOf(BEZ_TAGU) }
-                tg.forEach { grupy.getOrPut(it) { ArrayList() } += ps } }
-            val kolej = grupy.keys.filter { it != BEZ_TAGU && it != POBRANE }.sortedWith(compareBy(java.text.Collator.getInstance(java.util.Locale.forLanguageTag("pl")), { it })) +
-                listOf(BEZ_TAGU, POBRANE).filter { it in grupy }
-            if (kolej.size <= 1) wyniki.map { Wiersz.Utwor(it.first, it.second) }
-            else kolej.flatMap { g ->
-                val zw = czyZwinieta(g)
-                listOf<Wiersz>(Wiersz.Grupa(g, grupy.getValue(g).size, zw)) + if (zw) emptyList() else grupy.getValue(g).map { Wiersz.Utwor(it.first, it.second) }
+            // drzewo: dział → podgrupa → pieśni (kategorie) albo jeden poziom (tagi, śpiewnik, alfabet); pobrane osobno
+            val drzewo = LinkedHashMap<List<String>, MutableList<Pair<Paczka, Piesn>>>()
+            wyniki.forEach { ps ->
+                val sc = if (ps.first.rodzaj == "moje") listOf(listOf(POBRANE))
+                         else org.libercanticorum.core.Kategorie.sciezki(ps.second, grupuj, tagi(ps.second))
+                sc.forEach { drzewo.getOrPut(it) { ArrayList() } += ps }
+            }
+            val zb = java.text.Collator.getInstance(java.util.Locale.forLanguageTag("pl"))
+            val klucze = drzewo.keys.sortedWith(compareBy<List<String>> { if (it == listOf(POBRANE)) 1 else 0 }
+                .thenBy { if (grupuj == "kategorie") org.libercanticorum.core.Kategorie.porzadek(it) else "" }
+                .thenComparator { x, y -> zb.compare(x.joinToString("/"), y.joinToString("/")) })
+            if (klucze.size <= 1) wyniki.map { Wiersz.Utwor(it.first, it.second) }
+            else {
+                val out = ArrayList<Wiersz>()
+                var dzial: String? = null
+                var dzialZw = false
+                for (k in klucze) {
+                    if (k.size == 2) {
+                        if (k[0] != dzial) {
+                            dzial = k[0]
+                            dzialZw = czyZwinieta(k[0])
+                            val ile = klucze.filter { it.size == 2 && it[0] == k[0] }.flatMap { drzewo.getValue(it) }.distinctBy { it.first.file.path + "#" + it.second.index }.size
+                            out += Wiersz.Grupa(k[0], ile, dzialZw, k[0], 0)
+                        }
+                        if (dzialZw) continue
+                        val kl = k.joinToString("/")
+                        val zw = czyZwinieta(kl)
+                        out += Wiersz.Grupa(k[1], drzewo.getValue(k).size, zw, kl, 1)
+                        if (!zw) drzewo.getValue(k).forEach { out += Wiersz.Utwor(it.first, it.second) }
+                    } else {
+                        dzial = null
+                        val zw = czyZwinieta(k[0])
+                        out += Wiersz.Grupa(k[0], drzewo.getValue(k).size, zw, k[0], 0)
+                        if (!zw) drzewo.getValue(k).forEach { out += Wiersz.Utwor(it.first, it.second) }
+                    }
+                }
+                out
             }
         }
         adapter.notifyDataSetChanged()
@@ -207,13 +236,15 @@ class SzukajActivity : BazaActivity() {
 
     private fun naglowekGrupy(w: Wiersz.Grupa): View = LinearLayout(this).apply {
         gravity = android.view.Gravity.CENTER_VERTICAL
-        setPadding(dp(context, 16), dp(context, 10), dp(context, 16), dp(context, 10))
-        setBackgroundColor(kolor(com.google.android.material.R.attr.colorSurfaceContainer))
+        setPadding(dp(context, 16 + 20 * w.poziom), dp(context, if (w.poziom == 0) 12 else 8), dp(context, 16), dp(context, if (w.poziom == 0) 12 else 8))
+        setBackgroundColor(kolor(if (w.poziom == 0) com.google.android.material.R.attr.colorSurfaceContainerHigh else com.google.android.material.R.attr.colorSurfaceContainer))
         addView(android.widget.ImageView(context).apply {
             setImageResource(if (w.zwinieta) R.drawable.fa_chevron_right else R.drawable.fa_chevron_down)
             imageTintList = android.content.res.ColorStateList.valueOf(kolor(com.google.android.material.R.attr.colorPrimary))
         }, LinearLayout.LayoutParams(dp(context, 14), dp(context, 14)).apply { marginEnd = dp(context, 10) })
-        addView(tekst(w.nazwa, com.google.android.material.R.style.TextAppearance_Material3_TitleSmall), LinearLayout.LayoutParams(0, -2, 1f))
+        addView(tekst(if (w.poziom == 0) w.nazwa.uppercase() else w.nazwa,
+            if (w.poziom == 0) com.google.android.material.R.style.TextAppearance_Material3_TitleSmall else com.google.android.material.R.style.TextAppearance_Material3_BodyLarge),
+            LinearLayout.LayoutParams(0, -2, 1f))
         addView(tekst("${w.ile}", com.google.android.material.R.style.TextAppearance_Material3_LabelMedium, com.google.android.material.R.attr.colorOnSurfaceVariant))
         contentDescription = "Grupa ${w.nazwa}, ${w.ile} pieśni, " + if (w.zwinieta) "zwinięta – dotknij, aby rozwinąć" else "rozwinięta – dotknij, aby zwinąć"
     }
@@ -262,6 +293,7 @@ class SzukajActivity : BazaActivity() {
     }
 
     override fun onCreateOptionsMenu(menu: Menu): Boolean {
+        menu.add(0, 5, 0, "Grupuj według…")
         menu.add(0, 3, 0, "Rozwiń / zwiń wszystkie")
         menu.add(0, 4, 0, "Pobrane i paczki")
         menu.add(0, 2, 0, if (filtry.isEmpty()) "Filtry" else "Filtry (${filtry.size})").setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS)
@@ -277,6 +309,15 @@ class SzukajActivity : BazaActivity() {
             prefs.edit().putBoolean("rozwiniete", rozwinieteDomyslnie).putStringSet("zwiniete", emptySet()).apply(); szukaj(zapytanie); return true
         }
         if (item.itemId == 4) { startActivity(Intent(this, MojeActivity::class.java)); return true }
+        if (item.itemId == 5) {
+            val opcje = listOf("kategorie" to "Kategorie (części stałe, okresy, pieśni, śpiewniki)", "tagi" to "Tagi",
+                "spiewnik" to "Śpiewnik pochodzenia", "alfabet" to "Alfabet")
+            MaterialAlertDialogBuilder(this).setTitle("Grupuj według")
+                .setSingleChoiceItems(opcje.map { it.second }.toTypedArray(), opcje.indexOfFirst { it.first == grupuj }.coerceAtLeast(0)) { d, i ->
+                    grupuj = opcje[i].first; prefs.edit().putString("grupuj", grupuj).apply(); d.dismiss(); szukaj(zapytanie)
+                }.setNegativeButton("Anuluj", null).show()
+            return true
+        }
         return super.onOptionsItemSelected(item)
     }
 
