@@ -3,6 +3,11 @@
 Telefon i tablet **organisty i chórzysty**: ta sama baza co w programie na komputerze, tylko z interfejsem do grania
 i nauki. Działa bez internetu.
 
+## Aktualizacja
+
+Kolejne wersje z GitHuba instalują się na poprzednią bez odinstalowywania (od budowania ze stałym kluczem, styczeń 2027).
+Odcisk klucza jest w podsumowaniu każdego budowania w zakładce Actions.
+
 ## Wersja 0.3.0: kafle jak zakładki na komputerze, nuty z MuseScore, prostsze przepływy
 
 - **Ekran startowy – kafle w kolejności zakładek programu na komputerze:** Teksty, Slajdy (wkrótce), Nuty, Kalendarz,
