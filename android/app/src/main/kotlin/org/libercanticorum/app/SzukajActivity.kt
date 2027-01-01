@@ -6,16 +6,16 @@ import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
-import android.view.Menu
-import android.view.MenuItem
-import android.widget.Toast
 import android.text.Editable
 import android.text.InputType
 import android.text.TextWatcher
+import android.view.Menu
+import android.view.MenuItem
 import android.view.View
 import android.view.ViewGroup
 import android.widget.BaseAdapter
 import android.widget.LinearLayout
+import android.widget.Toast
 import com.google.android.material.textfield.TextInputEditText
 import com.google.android.material.textfield.TextInputLayout
 import org.libercanticorum.core.Paczka
@@ -23,17 +23,23 @@ import org.libercanticorum.core.Piesn
 import org.libercanticorum.core.Szukaj
 import java.io.File
 
-/** Wszystkie pieśni z paczki (cała baza) – wyszukiwanie po tytule i słowach, bez polskich znaków. Organista. */
+/**
+ * Wyszukiwanie pieśni w bazie i w „Pobranych na telefonie” – po tytule i słowach, bez polskich znaków.
+ * Tryby (kafle): „teksty”, „nuty” (tylko z nutami), „proba” (tylko z MIDI albo nagraniami).
+ * Dotknięcie pieśni – okno pieśni (stamtąd nuty, odsłuch, tekst, MuseScore).
+ */
 class SzukajActivity : BazaActivity() {
-    private lateinit var paczka: Paczka
-    private lateinit var indeks: Szukaj.Indeks
-    private var wyniki: List<Piesn> = emptyList()
+    private val paczki = ArrayList<Paczka>()
+    private val indeksy = ArrayList<Pair<Paczka, Szukaj.Indeks>>()
+    private var wyniki: List<Pair<Paczka, Piesn>> = emptyList()
     private lateinit var adapter: BaseAdapter
     private var zapytanie = ""
+    private var tryb = "teksty"
 
     companion object {
         /** Wyszukiwanie nut na musescore.com – link otwiera aplikacja MuseScore (jeśli go przejmuje) albo przeglądarka.
-         *  Nasza aplikacja nie łączy się z internetem: tylko przekazuje link systemowi. */
+         *  Nasza aplikacja nie łączy się z internetem: tylko przekazuje link systemowi. Pobrany plik otwórz potem
+         *  w Liber Canticorum – dołączy się do tej pieśni. */
         const val MUSESCORE_SZUKAJ = "https://musescore.com/sheetmusic?text="
 
         fun szukajWMuseScore(a: Activity, co: String) {
@@ -41,9 +47,11 @@ class SzukajActivity : BazaActivity() {
                 Toast.makeText(a, "Wpisz, czego szukać.", Toast.LENGTH_SHORT).show()
                 return
             }
+            Ustawienia.setCelMuseScore(a, co.trim())
             val uri = Uri.parse(MUSESCORE_SZUKAJ + Uri.encode(co.trim()))
             try {
                 a.startActivity(Intent(Intent.ACTION_VIEW, uri).addCategory(Intent.CATEGORY_BROWSABLE))
+                Toast.makeText(a, "Pobrany plik otwórz w Liber Canticorum – dołączy się do „${co.trim()}”.", Toast.LENGTH_LONG).show()
             } catch (e: ActivityNotFoundException) {
                 Toast.makeText(a, "Brak aplikacji, która otworzy link MuseScore.", Toast.LENGTH_LONG).show()
             }
@@ -53,12 +61,16 @@ class SzukajActivity : BazaActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val path = intent.getStringExtra("paczka") ?: return finish()
-        paczka = try { Paczka(File(path)) } catch (e: Exception) { toastFinish(e.message); return }
-        indeks = Szukaj.Indeks(paczka.songs)
-        title = "Wszystkie pieśni"
+        tryb = intent.getStringExtra("tryb") ?: "teksty"
+        val bib = Biblioteka(this)
+        for (f in listOf(File(path), bib.moje).distinct().filter { it.exists() }) {
+            runCatching { Paczka(f) }.onSuccess { p -> paczki += p; indeksy += p to Szukaj.Indeks(p.songs) }
+        }
+        if (paczki.isEmpty()) return toastFinish("Nie można otworzyć paczki.")
+        title = when (tryb) { "nuty" -> "Nuty"; "proba" -> "Próba – odsłuch"; else -> "Teksty pieśni" }
         val pole = TextInputLayout(this).apply {
             hint = "Szukaj: tytuł albo słowa"
-            helperText = "Bez polskich znaków też: „zdrowas badz”. Przytrzymaj pieśń – szukaj jej w MuseScore."
+            helperText = "Bez polskich znaków też: „zdrowas badz”."
             setStartIconDrawable(android.R.drawable.ic_menu_search)
         }
         val q = TextInputEditText(pole.context).apply {
@@ -70,20 +82,20 @@ class SzukajActivity : BazaActivity() {
         adapter = object : BaseAdapter() {
             override fun getCount() = wyniki.size
             override fun getItem(position: Int) = wyniki[position]
-            override fun getItemId(position: Int) = wyniki[position].index.toLong()
+            override fun getItemId(position: Int) = position.toLong()
             override fun getView(position: Int, convertView: View?, parent: ViewGroup?): View {
-                val s = wyniki[position]
-                val n = s.nuty().size
-                val opis = listOf(if (n > 0) "🎼 nuty" else "bez nut", if (s.midi().isNotEmpty()) "🎹 MIDI" else "",
-                                  if (s.nagrania().isNotEmpty()) "🎧 nagrania" else "", s.zrodlo).filter { it.isNotBlank() }
+                val (p, s) = wyniki[position]
+                val opis = listOf(if (p.rodzaj == "moje") "📥 pobrane" else "", if (s.nuty().isNotEmpty()) "🎼 nuty" else "bez nut",
+                                  if (s.midi().isNotEmpty()) "🎹 MIDI" else "", if (s.nagrania().isNotEmpty()) "🎧 nagrania" else "",
+                                  s.zrodlo).filter { it.isNotBlank() }
                 return karta(s.title, opis.joinToString(" · "))
             }
         }
         list.adapter = adapter
         list.setOnItemClickListener { _, _, pos, _ ->
-            startActivity(Intent(this, PiesnActivity::class.java).putExtra("paczka", path).putExtra("piesn", wyniki[pos].index))
+            val (p, s) = wyniki[pos]
+            startActivity(Intent(this, PiesnActivity::class.java).putExtra("paczka", p.file.absolutePath).putExtra("piesn", s.index))
         }
-        list.setOnItemLongClickListener { _, _, pos, _ -> szukajWMuseScore(this, wyniki[pos].title); true }
         q.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
             override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
@@ -101,6 +113,19 @@ class SzukajActivity : BazaActivity() {
         szukaj("")
     }
 
+    private fun szukaj(t: String) {
+        zapytanie = t
+        wyniki = indeksy.flatMap { (p, ix) -> ix.szukaj(t).map { p to it } }.filter { (_, s) ->
+            when (tryb) {
+                "nuty" -> s.nuty().isNotEmpty()
+                "proba" -> s.midi().isNotEmpty() || s.nagrania().isNotEmpty()
+                else -> true
+            }
+        }
+        supportActionBar?.subtitle = "${wyniki.size} pieśni"
+        adapter.notifyDataSetChanged()
+    }
+
     override fun onCreateOptionsMenu(menu: Menu): Boolean {
         menu.add(0, 1, 0, "Szukaj w MuseScore").setShowAsAction(MenuItem.SHOW_AS_ACTION_IF_ROOM)
         return true
@@ -111,15 +136,8 @@ class SzukajActivity : BazaActivity() {
         return super.onOptionsItemSelected(item)
     }
 
-    private fun szukaj(t: String) {
-        zapytanie = t
-        wyniki = indeks.szukaj(t)
-        supportActionBar?.subtitle = "${wyniki.size} z ${paczka.songs.size}"
-        adapter.notifyDataSetChanged()
-    }
-
     override fun onDestroy() {
-        if (::paczka.isInitialized) paczka.close()
+        paczki.forEach { runCatching { it.close() } }
         super.onDestroy()
     }
 }

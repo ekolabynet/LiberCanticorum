@@ -21,7 +21,7 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
-            <!-- paczka .lcpak otwarta z Dysku Google, maila, komunikatora, menedżera plików -->
+            <!-- paczka .lcpak albo plik nut / nagranie (np. pobrane z MuseScore) otwarte z innej aplikacji -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
@@ -31,6 +31,19 @@
                 <data android:mimeType="application/zip" />
                 <data android:mimeType="application/x-zip-compressed" />
                 <data android:mimeType="application/vnd.libercanticorum.lcpak" />
+                <data android:mimeType="application/pdf" />
+                <data android:mimeType="audio/midi" />
+                <data android:mimeType="audio/x-midi" />
+                <data android:mimeType="audio/mid" />
+                <data android:mimeType="audio/mpeg" />
+                <data android:mimeType="audio/ogg" />
+                <data android:mimeType="audio/x-wav" />
+                <data android:mimeType="audio/flac" />
+                <data android:mimeType="audio/mp4" />
+                <data android:mimeType="application/vnd.recordare.musicxml+xml" />
+                <data android:mimeType="application/vnd.recordare.musicxml" />
+                <data android:mimeType="application/x-musescore" />
+                <data android:mimeType="application/x-musescore+xml" />
             </intent-filter>
             <intent-filter>
                 <action android:name="android.intent.action.SEND" />
@@ -39,8 +52,40 @@
                 <data android:mimeType="application/zip" />
                 <data android:mimeType="application/x-zip-compressed" />
                 <data android:mimeType="application/vnd.libercanticorum.lcpak" />
+                <data android:mimeType="application/pdf" />
+                <data android:mimeType="audio/midi" />
+                <data android:mimeType="audio/x-midi" />
+                <data android:mimeType="audio/mid" />
+                <data android:mimeType="audio/mpeg" />
+                <data android:mimeType="audio/ogg" />
+                <data android:mimeType="audio/x-wav" />
+                <data android:mimeType="audio/flac" />
+                <data android:mimeType="audio/mp4" />
+                <data android:mimeType="application/vnd.recordare.musicxml+xml" />
+                <data android:mimeType="application/vnd.recordare.musicxml" />
+                <data android:mimeType="application/x-musescore" />
+                <data android:mimeType="application/x-musescore+xml" />
             </intent-filter>
         </activity>
+
+        <!-- udostępnianie plików innym aplikacjom tylko na czas otwarcia (bez uprawnień aplikacji) -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.pliki"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/pliki" />
+        </provider>
+
+        <activity
+            android:name=".KalendarzActivity"
+            android:exported="false" />
+
+        <activity
+            android:name=".MojeActivity"
+            android:exported="false" />
 
         <activity
             android:name=".ZestawActivity"

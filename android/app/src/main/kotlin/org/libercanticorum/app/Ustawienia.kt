@@ -31,6 +31,14 @@ object Ustawienia {
     fun koloryTapety(c: Context) = sp(c).getBoolean("kolory_tapety", false)
     fun setKoloryTapety(c: Context, v: Boolean) = sp(c).edit().putBoolean("kolory_tapety", v).apply()
 
+    /** Pieśń, której nut szukano w MuseScore (przez 2 godziny) – pobrany plik proponujemy dołączyć do niej. */
+    fun celMuseScore(c: Context): String? {
+        val t = sp(c).getString("ms_cel", null) ?: return null
+        return if (System.currentTimeMillis() - sp(c).getLong("ms_czas", 0) < 2 * 3600_000L) t else null
+    }
+    fun setCelMuseScore(c: Context, t: String?) =
+        sp(c).edit().putString("ms_cel", t).putLong("ms_czas", System.currentTimeMillis()).apply()
+
     /** Wielkość tekstu (plan, teksty) w sp. */
     fun tekst(c: Context) = sp(c).getFloat("tekst", 20f)
     fun setTekst(c: Context, v: Float) = sp(c).edit().putFloat("tekst", v.coerceIn(12f, 40f)).apply()

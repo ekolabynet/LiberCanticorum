@@ -18,7 +18,10 @@ import com.google.android.material.R as MR
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
+import androidx.activity.result.contract.ActivityResultContracts
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import org.libercanticorum.core.Blok
+import org.libercanticorum.core.Szukaj
 import org.libercanticorum.core.Paczka
 import org.libercanticorum.core.Piesn
 import org.libercanticorum.core.Pozycja
@@ -35,6 +38,20 @@ class PiesnActivity : BazaActivity() {
     private lateinit var piesn: Piesn
     private var poz: Pozycja? = null
     private var player: MediaPlayer? = null
+    private var moje: Paczka? = null
+
+    /** Plik z telefonu dołączany do tej pieśni (do „Pobranych na telefonie”). */
+    private val wybierz = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri == null) return@registerForActivityResult
+        val bib = Biblioteka(this)
+        runCatching {
+            when (val w = bib.importuj(contentResolver, uri)) {
+                is Biblioteka.Wynik.Plik -> { bib.dolacz(w, piesn.title); "Dodano „${w.nazwa}” – Pobrane na telefonie." }
+                is Biblioteka.Wynik.Pakiet -> w.opis
+            }
+        }.onSuccess { Toast.makeText(this, it, Toast.LENGTH_LONG).show(); recreate() }
+            .onFailure { e -> MaterialAlertDialogBuilder(this).setTitle("Nie udało się dodać").setMessage(e.message).setPositiveButton("OK", null).show() }
+    }
     private var grajacy: MaterialButton? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -85,11 +102,33 @@ class PiesnActivity : BazaActivity() {
         val nagrania = piesn.nagrania()
         if (midi.isNotEmpty() || nagrania.isNotEmpty()) {
             naglowek("Odsłuch")
-            midi.forEach { (nazwa, ref) -> przycisk("▶  🎹 $nazwa") { b -> graj(b, ref, nazwa) } }
-            nagrania.forEach { (nazwa, ref) -> przycisk("▶  🎧 $nazwa") { b -> graj(b, ref, nazwa) } }
+            midi.forEach { (nazwa, ref) -> przycisk("▶  🎹 $nazwa") { b -> graj(b, paczka, ref, nazwa) } }
+            nagrania.forEach { (nazwa, ref) -> przycisk("▶  🎧 $nazwa") { b -> graj(b, paczka, ref, nazwa) } }
             l.addView(tekst("Nauka głosów (mój głos głośniej, tempo, pętla) – w kolejnej wersji.",
                 MR.style.TextAppearance_Material3_BodySmall, MR.attr.colorOnSurfaceVariant))
         }
+
+        // materiały tej pieśni pobrane na telefonie (np. nuty z MuseScore) – gdy oglądamy pieśń z bazy
+        val bib = Biblioteka(this)
+        if (paczka.file != bib.moje && bib.moje.exists()) runCatching {
+            val m = Paczka(bib.moje)
+            moje = m
+            m.songs.filter { Szukaj.fold(it.title) == Szukaj.fold(piesn.title) }.forEach { ms ->
+                naglowek("📥 Pobrane na telefonie")
+                if (ms.nuty().isNotEmpty()) przycisk("🎼  Pobrane nuty na cały ekran") { _ ->
+                    startActivity(Intent(this, WystepActivity::class.java).putExtra("paczka", m.file.absolutePath).putExtra("piesn", ms.index))
+                }
+                ms.midi().forEach { (nazwa, ref) -> przycisk("▶  🎹 $nazwa") { b -> graj(b, m, ref, nazwa) } }
+                ms.nagrania().forEach { (nazwa, ref) -> przycisk("▶  🎧 $nazwa") { b -> graj(b, m, ref, nazwa) } }
+                ms.zalaczniki.filter { it.ext in setOf("mscz", "mscx", "musicxml", "mxl", "xml") }.forEach { z ->
+                    przycisk("↗  Otwórz „${z.nazwa}” w…", "obrys") { _ -> otworzW(m, z.ref, z.nazwa) }
+                }
+            }
+        }
+
+        naglowek("Szukaj i dodaj")
+        przycisk("🔎  Szukaj nut w MuseScore", "obrys") { _ -> SzukajActivity.szukajWMuseScore(this, piesn.title) }
+        przycisk("📂  Dodaj plik z telefonu do tej pieśni…", "obrys") { _ -> wybierz.launch(arrayOf("*/*")) }
 
         poz?.let { p ->
             if (p.opis().isNotBlank()) {
@@ -110,6 +149,10 @@ class PiesnActivity : BazaActivity() {
         if (slowa.isNotEmpty()) {
             naglowek("Tekst")
             karta(bloki("", slowa), Ustawienia.tekst(this))
+        }
+        if (piesn.zalaczniki.isNotEmpty()) {
+            naglowek("Pliki – otwórz w innej aplikacji")
+            piesn.zalaczniki.forEach { z -> przycisk("↗  ${z.nazwa}", "tekst") { _ -> otworzW(paczka, z.ref, z.nazwa) } }
         }
         if (piesn.uwagi.isNotBlank()) {
             naglowek("Uwagi do pieśni")
@@ -132,12 +175,12 @@ class PiesnActivity : BazaActivity() {
     }
 
     /** Odtwarzanie / zatrzymanie pliku MIDI albo nagrania (jeden naraz). */
-    private fun graj(b: MaterialButton, ref: Ref, nazwa: String) {
+    private fun graj(b: MaterialButton, p: Paczka, ref: Ref, nazwa: String) {
         val byl = grajacy
         stop()
         if (byl == b) return
         try {
-            val f = Biblioteka(this).plik(paczka, ref, nazwa.substringAfterLast('.', "bin"))
+            val f = Biblioteka(this).plik(p, ref, nazwa.substringAfterLast('.', "bin"))
             val mp = MediaPlayer()
             mp.setDataSource(f.absolutePath)
             mp.setOnCompletionListener { stop() }
@@ -159,7 +202,7 @@ class PiesnActivity : BazaActivity() {
     }
 
     override fun onCreateOptionsMenu(menu: Menu): Boolean {
-        menu.add(0, 1, 0, "Szukaj w MuseScore")
+        menu.add(0, 1, 0, "Szukaj nut w MuseScore")
         menu.add(0, 2, 1, "Ustawienia")
         return true
     }
@@ -181,6 +224,7 @@ class PiesnActivity : BazaActivity() {
     override fun onDestroy() {
         stop()
         if (::paczka.isInitialized) paczka.close()
+        moje?.close()
         super.onDestroy()
     }
 }

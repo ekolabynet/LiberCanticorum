@@ -3,6 +3,22 @@
 Telefon i tablet **organisty i chórzysty**: ta sama baza co w programie na komputerze, tylko z interfejsem do grania
 i nauki. Działa bez internetu.
 
+## Wersja 0.3.0: kafle jak zakładki na komputerze, nuty z MuseScore, prostsze przepływy
+
+- **Ekran startowy – kafle w kolejności zakładek programu na komputerze:** Teksty, Slajdy (wkrótce), Nuty, Kalendarz,
+  Zestaw, Próba, Występ, Zaawansowane, a do tego Otwórz paczkę i Ustawienia. Bez tego, co wymaga komputera
+  (rozpoznawanie nut, edycja w MuseScore).
+- **Nuty z MuseScore:**
+  1. W oknie pieśni dotknij „Szukaj nut w MuseScore” i pobierz plik (PDF, MIDI, MusicXML, MuseScore).
+  2. Otwórz go w Liber Canticorum (z powiadomienia o pobraniu albo z „Pobranych”).
+  3. Aplikacja zaproponuje dołączenie go do tej pieśni.
+
+  Pliki są w **📥 Pobranych na telefonie** – widać je w oknie pieśni i w wyszukiwaniu. **Zaawansowane → Wyślij
+  pobrane do komputera** robi z nich paczkę `.lcpak`. Na komputerze „Import paczki pieśni” dołączy je do pieśni
+  o tym samym tytule. Pliki MuseScore i MusicXML otworzysz przyciskiem „Otwórz w…” (np. w aplikacji MuseScore).
+- **Jedna zasada:** dotknięcie pieśni zawsze otwiera okno pieśni (nuty, odsłuch, tekst, pliki, MuseScore).
+  Dotknięcie występu otwiera zestaw z przyciskiem ▶ Występ. Żadnych ukrytych przytrzymań do ważnych czynności.
+
 ## Wersja 0.2.0: Material 3, menu i okna, powiększanie nut
 
 - **Wygląd Material 3:** kolory Liber Canticorum (pergamin, brąz, złoto; turkus jako dodatkowy), wersja ciemna razem
@@ -76,14 +92,19 @@ APK: `android/app/build/outputs/apk/debug/app-debug.apk`.
 
 ## Plan kolejnych kroków
 
-1. ✅ Nuty na występ, cała baza, wyszukiwanie; ✅ Material 3, okna, powiększanie nut (0.2.0).
-2. Teksty i plan występu ze stylami (akcent, tłumaczenie…), uwagi dla muzyków, dwie strony obok siebie na tablecie.
-3. Nauka głosów z MIDI: mój głos głośniej, sam albo bez mojego; tempo; pętla fragmentu.
+1. ✅ Nuty na występ, cała baza, wyszukiwanie (0.1.0); Material 3, okna, powiększanie (0.2.0); kafle, nuty
+   z MuseScore, pobrane na telefonie (0.3.0).
+2. **Nuty z akordami dla organisty:**
+   - na telefonie – akordy nad tekstem (zapis akordów z programu), wszystkie zwrotki, transpozycja;
+   - na komputerze – generowanie nut „melodia (sopran) + akordy + dalsze zwrotki” przez MuseScore, gotowy PDF
+     w paczce na telefon.
+3. **Samodzielna nauka głosów z MIDI** – dla chórzystów w domu i dla dyrygenta scholi w czasie próby:
+   - mój głos głośniej, sam albo bez mojego;
+   - tempo, pętla fragmentu;
+   - tryb próby z dużymi przyciskami S / A / T / B / wszystkie.
 4. Nagrania (MP3 głosów i wykonań) z tempem i pętlą.
 5. W drugą stronę: układanie i poprawianie występów na telefonie, notatki, eksport do programu na komputerze.
-6. Prosty edytor melodii na telefonie, z wpisywaniem jak w MuseScore: litery C D E F G A H to wysokość, cyfry to
-   długość (5 – ćwierćnuta, 6 – półnuta…), strzałki zmieniają oktawę, „.” dodaje kropkę, 0 wstawia pauzę. Melodia
-   od razu brzmi, a zapis (MusicXML) wraca do programu na komputerze.
+6. Prosty edytor melodii, z wpisywaniem jak w MuseScore (litery C D E F G A H, cyfry to długości) – zapis MusicXML do komputera.
 7. Awaryjnie w czasie Mszy: slajdy na rzutniku z telefonu (HDMI, Miracast), telefon jako pilot.
 8. Opcjonalnie, w osobnej wersji: pobieranie paczek z prywatnego repozytorium GitHub albo z folderu Dysku Google.
    Tylko ta wersja będzie miała dostęp do internetu.

@@ -5,69 +5,70 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
-import android.view.Gravity
 import android.view.Menu
 import android.view.MenuItem
 import android.view.View
 import android.view.ViewGroup
-import android.widget.BaseAdapter
 import android.widget.GridLayout
 import android.widget.LinearLayout
-import android.widget.ListView
+import android.widget.ScrollView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import com.google.android.material.card.MaterialCardView
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.R as MR
+import org.libercanticorum.core.Moje
 import org.libercanticorum.core.Paczka
+import org.libercanticorum.core.Rozpoznaj
 import java.io.File
 
 /**
- * Ekran startowy: kafelki (ostatni występ, szukaj pieśni, otwórz paczkę, ustawienia) i lista występów z paczek.
- * Paczkę otwiera się z innej aplikacji („Otwórz w…” / „Udostępnij”) albo kafelkiem „Otwórz paczkę”.
+ * Ekran startowy: kafle w kolejności zakładek programu na komputerze (Teksty, Slajdy, Nuty, Kalendarz, Zestaw,
+ * Próba, Występ, Zaawansowane) i Otwórz paczkę / Ustawienia. Paczkę albo plik nut otwiera się też z innej aplikacji.
  */
 class MainActivity : BazaActivity() {
     override val wstecz = false
     private lateinit var bib: Biblioteka
-    private lateinit var list: ListView
-    private val rows = ArrayList<Wiersz>()
-
-    /** Wiersz listy: nagłówek paczki albo pozycja (zestaw / wszystkie pieśni). zestaw = -1 → wszystkie pieśni. */
-    private data class Wiersz(val tytul: String, val opis: String, val plik: File?, val zestaw: Int, val naglowek: Boolean = false)
+    private lateinit var info: android.widget.TextView
 
     private val wybierz = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> if (uri != null) wczytaj(uri) }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         bib = Biblioteka(this)
-        list = lista()
-        list.adapter = Adapter()
-        list.addHeaderView(kafelki(), null, false)
-        val empty = tekst("Nie ma jeszcze żadnej paczki.\n\nNa komputerze w Liber Canticorum: Plik → „📱 Paczka na telefon” " +
-            "(występ) albo „📱 Cała baza na telefon”. Plik przenieś na telefon (Dysk Google, mail, komunikator, " +
-            "kabel USB) i otwórz go w tej aplikacji – albo dotknij „Otwórz paczkę”.",
-            MR.style.TextAppearance_Material3_BodyLarge, MR.attr.colorOnSurfaceVariant).apply {
-            setPadding(dp(context, 28), dp(context, 12), dp(context, 28), dp(context, 12))
-            gravity = Gravity.CENTER_HORIZONTAL
-            visibility = View.GONE
+        val l = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(context, 12), dp(context, 8), dp(context, 12), dp(context, 24))
         }
-        list.addFooterView(empty, null, false)
-        setContentView(list)
-        list.setOnItemClickListener { _, _, pos, _ -> rows.getOrNull(pos - list.headerViewsCount)?.let { otworz(it) } }
-        list.setOnItemLongClickListener { _, _, pos, _ -> rows.getOrNull(pos - list.headerViewsCount)?.let { usun(it) }; true }
-        this.empty = empty
-        odswiez()
+        info = tekst("", MR.style.TextAppearance_Material3_BodyMedium, MR.attr.colorOnSurfaceVariant).apply {
+            setPadding(dp(context, 8), dp(context, 4), dp(context, 8), dp(context, 8))
+        }
+        l.addView(info)
+        l.addView(kafle())
+        setContentView(ScrollView(this).apply { addView(l, ViewGroup.LayoutParams(-1, -2)) })
         obsluz(intent)
     }
 
-    private var empty: View? = null
+    override fun onResume() {
+        super.onResume()
+        odswiezInfo()
+    }
 
-    /** Kafelki: najczęstsze czynności na wierzchu (organista: szukanie pieśni; zespół: występ). */
-    private fun kafelki(): View {
-        val g = GridLayout(this).apply {
-            columnCount = 2
-            setPadding(dp(context, 12), dp(context, 12), dp(context, 12), dp(context, 4))
-        }
+    private fun odswiezInfo() {
+        val p = bib.paczki().filter { it != bib.moje }
+        info.text = if (p.isEmpty())
+            "Nie ma jeszcze żadnej paczki. Na komputerze w Liber Canticorum: Plik → „📱 Cała baza na telefon” albo " +
+                "„📱 Paczka na telefon” (występ). Plik przenieś na telefon i otwórz w tej aplikacji – albo „Otwórz paczkę”."
+        else runCatching {
+            val b = bib.baza()?.let { f -> Paczka(f).use { "${if (it.rodzaj == "baza") "Baza" else "Paczka"}: ${it.songs.size} pieśni, z ${it.created.take(10)}" } }
+            val m = if (bib.moje.exists()) Paczka(bib.moje).use { " · pobrane na telefonie: ${it.songs.size}" } else ""
+            (b ?: "") + m
+        }.getOrDefault("")
+    }
+
+    /** Kafle: kolejność jak zakładki na komputerze; na telefonie bez tych, które wymagają komputera. */
+    private fun kafle(): View {
+        val g = GridLayout(this).apply { columnCount = 2 }
         fun kafel(ikona: String, t: String, opis: String, akcja: () -> Unit) {
             val card = MaterialCardView(this, null, MR.attr.materialCardViewElevatedStyle).apply {
                 isClickable = true
@@ -87,28 +88,37 @@ class MainActivity : BazaActivity() {
                 setMargins(dp(this@MainActivity, 6), dp(this@MainActivity, 6), dp(this@MainActivity, 6), dp(this@MainActivity, 6))
             })
         }
-        kafel("🎵", "Ostatni występ", "nuty na cały ekran") { ostatniWystep() }
-        kafel("🔎", "Szukaj pieśni", "w całej bazie") { szukajWBazie() }
-        kafel("📂", "Otwórz paczkę", "plik .lcpak z telefonu") { otworzPaczke() }
+        kafel("📖", "Teksty", "teksty pieśni, szukanie") { szukaj("teksty") }
+        kafel("🖥", "Slajdy", "rzutnik z telefonu – wkrótce") {
+            wkrotce("Slajdy i pokaz", "Wyświetlanie slajdów na rzutniku z telefonu lub tabletu (przejściówka HDMI albo Miracast), " +
+                "telefon jako pilot – awaryjnie, gdy komputer zawiedzie. W przygotowaniu.")
+        }
+        kafel("🎼", "Nuty", "nuty na cały ekran") { szukaj("nuty") }
+        kafel("📅", "Kalendarz", "występy według daty") { startActivity(Intent(this, KalendarzActivity::class.java)) }
+        kafel("📋", "Zestaw", "ostatni występ – lista i plan") { ostatniZestaw(false) }
+        kafel("🎧", "Próba", "odsłuch MIDI i nagrań") { szukaj("proba") }
+        kafel("▶", "Występ", "nuty ostatniego występu") { ostatniZestaw(true) }
+        kafel("🛠", "Zaawansowane", "pobrane na telefonie, wysyłka") { startActivity(Intent(this, MojeActivity::class.java)) }
+        kafel("📂", "Otwórz paczkę", "albo plik nut z telefonu") { wybierz.launch(arrayOf("*/*")) }
         kafel("⚙", "Ustawienia", "nuty, pedał, wygląd") { startActivity(Intent(this, UstawieniaActivity::class.java)) }
         return g
     }
 
-    private fun otworzPaczke() = wybierz.launch(arrayOf("*/*"))
+    private fun wkrotce(t: String, opis: String) =
+        MaterialAlertDialogBuilder(this).setTitle(t).setMessage(opis).setPositiveButton("OK", null).show()
 
-    /** Najnowszy występ z listy. */
-    private fun ostatniWystep() {
-        val w = rows.firstOrNull { it.zestaw >= 0 }
-        if (w == null) Toast.makeText(this, "Nie ma jeszcze żadnego występu – otwórz paczkę.", Toast.LENGTH_LONG).show()
-        else startActivity(Intent(this, WystepActivity::class.java).putExtra("paczka", w.plik!!.absolutePath).putExtra("zestaw", w.zestaw))
+    private fun szukaj(tryb: String) {
+        val f = bib.baza() ?: bib.moje.takeIf { it.exists() }
+        if (f == null) Toast.makeText(this, "Nie ma jeszcze żadnej paczki – otwórz paczkę albo całą bazę.", Toast.LENGTH_LONG).show()
+        else startActivity(Intent(this, SzukajActivity::class.java).putExtra("paczka", f.absolutePath).putExtra("tryb", tryb))
     }
 
-    /** Wyszukiwanie w całej bazie (paczka „baza”), a gdy jej nie ma – w najnowszej paczce. */
-    private fun szukajWBazie() {
-        val f = bib.paczki().firstOrNull { f -> runCatching { Paczka(f).use { it.rodzaj } }.getOrNull() == "baza" }
-            ?: bib.paczki().firstOrNull()
-        if (f == null) Toast.makeText(this, "Nie ma jeszcze żadnej paczki – otwórz paczkę albo całą bazę.", Toast.LENGTH_LONG).show()
-        else startActivity(Intent(this, SzukajActivity::class.java).putExtra("paczka", f.absolutePath))
+    /** Najnowszy występ (według daty) ze wszystkich paczek – lista (zestaw) albo od razu nuty (występ). */
+    private fun ostatniZestaw(nuty: Boolean) {
+        val w = KalendarzActivity.wystepy(bib).firstOrNull { !it.minal } ?: KalendarzActivity.wystepy(bib).lastOrNull { it.minal }
+        if (w == null) { Toast.makeText(this, "Nie ma jeszcze żadnego występu – otwórz paczkę na występ.", Toast.LENGTH_LONG).show(); return }
+        val cls = if (nuty) WystepActivity::class.java else ZestawActivity::class.java
+        startActivity(Intent(this, cls).putExtra("paczka", w.plik.absolutePath).putExtra("zestaw", w.zestaw))
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -117,22 +127,20 @@ class MainActivity : BazaActivity() {
     }
 
     override fun onCreateOptionsMenu(menu: Menu): Boolean {
-        menu.add(0, 1, 0, "Otwórz paczkę")
-        menu.add(0, 3, 1, "Szukaj pieśni")
-        menu.add(0, 4, 2, "Ustawienia")
-        menu.add(0, 2, 3, "O aplikacji")
+        menu.add(0, 1, 0, "Otwórz paczkę albo plik")
+        menu.add(0, 2, 1, "Paczki w telefonie")
+        menu.add(0, 3, 2, "O aplikacji")
         return true
     }
 
     override fun onOptionsItemSelected(item: MenuItem): Boolean {
         when (item.itemId) {
-            1 -> otworzPaczke()
-            3 -> szukajWBazie()
-            4 -> startActivity(Intent(this, UstawieniaActivity::class.java))
-            2 -> MaterialAlertDialogBuilder(this).setTitle("Liber Canticorum").setMessage(
-                "Wolny śpiewnik dla wspólnot – na telefon i tablet organisty i chórzysty.\n\n" +
+            1 -> wybierz.launch(arrayOf("*/*"))
+            2 -> startActivity(Intent(this, MojeActivity::class.java))
+            3 -> MaterialAlertDialogBuilder(this).setTitle("Liber Canticorum").setMessage(
+                "Wolny śpiewnik dla wspólnot – na telefon i tablet organisty, dyrygenta i chórzysty.\n\n" +
                     "Wersja ${packageManager.getPackageInfo(packageName, 0).versionName}. Licencja GPL-3.0.\n\n" +
-                    "Aplikacja nie ma żadnych uprawnień: widzi tylko paczki, które sam otworzysz. Nuty i nagrania " +
+                    "Aplikacja nie ma żadnych uprawnień: widzi tylko pliki, które sam otworzysz. Nuty i nagrania " +
                     "zostają w pamięci aplikacji i nie trafiają do kopii zapasowej w chmurze."
             ).setPositiveButton("OK", null).show()
             else -> return super.onOptionsItemSelected(item)
@@ -159,14 +167,16 @@ class MainActivity : BazaActivity() {
         else i.getParcelableExtra(Intent.EXTRA_STREAM)
 
     private fun wczytaj(uri: Uri) {
-        val dlg = MaterialAlertDialogBuilder(this).setMessage("Wczytuję paczkę…").setCancelable(false).show()
+        val dlg = MaterialAlertDialogBuilder(this).setMessage("Wczytuję…").setCancelable(false).show()
         Thread {
             val res = runCatching { bib.importuj(contentResolver, uri) }
             runOnUiThread {
                 dlg.dismiss()
-                res.onSuccess { (_, opis) ->
-                    Toast.makeText(this, opis, Toast.LENGTH_LONG).show()
-                    odswiez()
+                res.onSuccess { w ->
+                    when (w) {
+                        is Biblioteka.Wynik.Pakiet -> { Toast.makeText(this, w.opis, Toast.LENGTH_LONG).show(); odswiezInfo() }
+                        is Biblioteka.Wynik.Plik -> dokad(w)
+                    }
                 }.onFailure { e ->
                     MaterialAlertDialogBuilder(this).setTitle("Nie udało się wczytać")
                         .setMessage(e.message ?: e.toString()).setPositiveButton("OK", null).show()
@@ -175,53 +185,74 @@ class MainActivity : BazaActivity() {
         }.start()
     }
 
-    private fun odswiez() {
-        rows.clear()
-        for (f in bib.paczki()) {
-            try {
-                Paczka(f).use { p ->
-                    val baza = p.rodzaj == "baza"
-                    val kiedy = p.created.take(16).replace('T', ' ')
-                    rows += Wiersz((if (baza) "Cała baza" else "Paczka na występ") + " · $kiedy", "", f, -2, naglowek = true)
-                    p.zestawy.withIndex().sortedByDescending { it.value.data }.forEach { (i, z) ->
-                        rows += Wiersz("🎵 " + z.nazwa, listOf(z.data, "${z.liczbaPiesni} pieśni").filter { it.isNotBlank() }.joinToString(" · "), f, i)
-                    }
-                    rows += Wiersz("🔎 Wszystkie pieśni", "${p.songs.size} – szukaj po tytule i słowach", f, -1)
-                }
-            } catch (e: Exception) {
-                rows += Wiersz("⚠ Uszkodzona paczka – przytrzymaj, żeby usunąć", e.message ?: "", f, -2, naglowek = true)
+    /** Pobrany plik (np. z MuseScore): do pieśni, której właśnie szukano, do innej pieśni albo jako nowa pieśń. */
+    private fun dokad(w: Biblioteka.Wynik.Plik) {
+        val cel = Ustawienia.celMuseScore(this)
+        val opcje = ArrayList<Pair<String, () -> Unit>>()
+        if (cel != null) opcje += "Do pieśni „$cel” (szukanej w MuseScore)" to { dolacz(w, cel) }
+        opcje += "Do innej pieśni… (wybierz z listy)" to {
+            PiesnWybor.pokaz(this) { tytul -> if (tytul != null) dolacz(w, tytul) else w.tmp.delete() }
+        }
+        opcje += "Nowa pieśń „${Rozpoznaj.tytul(w.nazwa)}”" to { dolacz(w, Rozpoznaj.tytul(w.nazwa)) }
+        MaterialAlertDialogBuilder(this).setTitle("Dokąd dodać „${w.nazwa}”?")
+            .setItems(opcje.map { it.first }.toTypedArray()) { _, k -> opcje[k].second() }
+            .setNegativeButton("Anuluj") { _, _ -> w.tmp.delete() }
+            .setOnCancelListener { w.tmp.delete() }
+            .show()
+    }
+
+    private fun dolacz(w: Biblioteka.Wynik.Plik, tytul: String) {
+        runCatching { bib.dolacz(w, tytul, if (Ustawienia.celMuseScore(this) == tytul) "MuseScore" else "") }
+            .onSuccess { i ->
+                Ustawienia.setCelMuseScore(this, null)
+                odswiezInfo()
+                Toast.makeText(this, "Dodano do „$tytul” – Pobrane na telefonie.", Toast.LENGTH_LONG).show()
+                startActivity(Intent(this, PiesnActivity::class.java).putExtra("paczka", bib.moje.absolutePath).putExtra("piesn", i))
+            }.onFailure { e ->
+                MaterialAlertDialogBuilder(this).setTitle("Nie udało się dodać").setMessage(e.message).setPositiveButton("OK", null).show()
             }
+    }
+}
+
+/** Wybór pieśni z bazy (po tytule) – okno z wyszukiwaniem. */
+object PiesnWybor {
+    fun pokaz(a: BazaActivity, wynik: (String?) -> Unit) {
+        val bib = Biblioteka(a)
+        val f: File = bib.baza() ?: run { wynik(null); return }
+        val p = Paczka(f)
+        val ix = org.libercanticorum.core.Szukaj.Indeks(p.songs)
+        val pole = com.google.android.material.textfield.TextInputLayout(a).apply { hint = "Szukaj pieśni" }
+        val q = com.google.android.material.textfield.TextInputEditText(pole.context).apply { setSingleLine() }
+        pole.addView(q)
+        val lista = android.widget.ListView(a)
+        var wyniki = ix.szukaj("")
+        val ad = android.widget.ArrayAdapter(a, android.R.layout.simple_list_item_1, ArrayList(wyniki.map { it.title }))
+        lista.adapter = ad
+        val l = LinearLayout(a).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(a, 20), dp(a, 8), dp(a, 20), 0)
+            addView(pole)
+            addView(lista, LinearLayout.LayoutParams(-1, dp(a, 360)))
         }
-        empty?.visibility = if (rows.isEmpty()) View.VISIBLE else View.GONE
-        (list.adapter as? BaseAdapter)?.notifyDataSetChanged()
-        ((list.adapter as? android.widget.HeaderViewListAdapter)?.wrappedAdapter as? BaseAdapter)?.notifyDataSetChanged()
-    }
-
-    private fun otworz(w: Wiersz) {
-        val f = w.plik ?: return
-        when {
-            w.naglowek -> return
-            w.zestaw == -1 -> startActivity(Intent(this, SzukajActivity::class.java).putExtra("paczka", f.absolutePath))
-            else -> startActivity(Intent(this, ZestawActivity::class.java).putExtra("paczka", f.absolutePath).putExtra("zestaw", w.zestaw))
-        }
-    }
-
-    private fun usun(w: Wiersz) {
-        val f = w.plik ?: return
-        MaterialAlertDialogBuilder(this).setTitle("Usunąć paczkę z telefonu?")
-            .setMessage("Paczka zniknie z tej aplikacji (razem ze wszystkimi występami w niej). Na komputerze nic się nie zmieni.")
-            .setPositiveButton("Usuń") { _, _ -> bib.usun(f); odswiez() }
-            .setNegativeButton("Anuluj", null).show()
-    }
-
-    private inner class Adapter : BaseAdapter() {
-        override fun getCount() = rows.size
-        override fun getItem(position: Int) = rows[position]
-        override fun getItemId(position: Int) = position.toLong()
-        override fun isEnabled(position: Int) = !rows[position].naglowek || rows[position].tytul.startsWith("⚠")
-        override fun getView(position: Int, convertView: View?, parent: ViewGroup?): View {
-            val w = rows[position]
-            return karta(w.tytul, w.opis, naglowek = w.naglowek)
+        var wybrano = false
+        val dlg = MaterialAlertDialogBuilder(a).setTitle("Do której pieśni?").setView(l)
+            .setNegativeButton("Anuluj", null)
+            .setOnDismissListener { p.close(); if (!wybrano) wynik(null) }
+            .show()
+        q.addTextChangedListener(object : android.text.TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, x: Int, y: Int, z: Int) {}
+            override fun onTextChanged(s: CharSequence?, x: Int, y: Int, z: Int) {}
+            override fun afterTextChanged(s: android.text.Editable?) {
+                wyniki = ix.szukaj(s?.toString() ?: "")
+                ad.clear()
+                ad.addAll(wyniki.map { it.title })
+            }
+        })
+        lista.setOnItemClickListener { _, _, pos, _ ->
+            wybrano = true
+            val t = wyniki[pos].title
+            dlg.dismiss()
+            wynik(t)
         }
     }
 }

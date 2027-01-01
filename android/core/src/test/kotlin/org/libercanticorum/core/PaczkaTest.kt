@@ -130,3 +130,47 @@ class SzukajTest {
         assertEquals(4, ix.szukaj("").size)
     }
 }
+
+class MojeTest {
+    private fun plik(nazwa: String, dane: ByteArray): File =
+        File.createTempFile("plik", "_" + nazwa).also { it.writeBytes(dane); it.deleteOnExit() }
+
+    @Test
+    fun dodajeIUsuwa() {
+        val dir = java.nio.file.Files.createTempDirectory("moje").toFile()
+        val moje = File(dir, "moje.lcpak")
+        val pdf = "%PDF-1.4 nuty".toByteArray()
+        val mid = "MThd....".toByteArray()
+        assertEquals(0, Moje.dodaj(moje, "Zdrowaś bądź Maryja", "zdrowas.pdf", plik("a.pdf", pdf), "test"))
+        assertEquals(0, Moje.dodaj(moje, "zdrowas badz maryja", "glosy.mid", plik("b.mid", mid), "test"), "ta sama pieśń mimo pisowni")
+        assertEquals(1, Moje.dodaj(moje, "Barka \"nowa\"", "barka.pdf", plik("c.pdf", pdf), "test"))
+        Paczka(moje).use { p ->
+            assertEquals("moje", p.rodzaj)
+            assertEquals(listOf("Zdrowaś bądź Maryja", "Barka \"nowa\""), p.songs.map { it.title })
+            assertEquals(listOf("zdrowas.pdf", "glosy.mid"), p.songs[0].zalaczniki.map { it.nazwa })
+            assertTrue(p.read(p.songs[0].nuty()[0].second).contentEquals(pdf))
+            assertTrue(p.read(p.songs[0].midi()[0].second).contentEquals(mid))
+        }
+        Moje.usun(moje, 0, 0, "test")
+        Paczka(moje).use { p -> assertEquals(listOf("glosy.mid"), p.songs[0].zalaczniki.map { it.nazwa }) }
+        Moje.usun(moje, 0, 0, "test")                     // ostatni plik – pieśń znika
+        Paczka(moje).use { p -> assertEquals(listOf("Barka \"nowa\""), p.songs.map { it.title }) }
+        assertTrue(!File(dir, "moje.lcpak.zapis").exists())
+    }
+
+    @Test
+    fun rozpoznajePliki() {
+        assertEquals("pdf", Rozpoznaj.rodzaj(plik("x", "%PDF-1.7".toByteArray()), "nuty"))
+        assertEquals("mid", Rozpoznaj.rodzaj(plik("x", "MThd\u0000\u0000".toByteArray()), "a.bin"))
+        assertEquals("mp3", Rozpoznaj.rodzaj(plik("x", "ID3\u0003".toByteArray()), "a"))
+        assertEquals("musicxml", Rozpoznaj.rodzaj(plik("x", "<?xml version=\"1.0\"?><score-partwise>".toByteArray()), "a.xml"))
+        assertNull(Rozpoznaj.rodzaj(plik("x", "MZ program".toByteArray()), "zly.exe"))
+        val zip = File.createTempFile("mscz", ".mscz").also { it.deleteOnExit() }
+        java.util.zip.ZipOutputStream(zip.outputStream()).use { z -> z.putNextEntry(java.util.zip.ZipEntry("Ave.mscx")); z.write("<museScore/>".toByteArray()); z.closeEntry() }
+        assertEquals("mscz", Rozpoznaj.rodzaj(zip, "Ave.mscz"))
+        assertEquals("Ave Maria.pdf", Rozpoznaj.nazwa("Ave Maria", "pdf"))
+        assertEquals("Ave.mid", Rozpoznaj.nazwa("Ave.txt", "mid"))
+        assertEquals("Ave.midi", Rozpoznaj.nazwa("Ave.midi", "mid"))
+        assertEquals("Ave Maria", Rozpoznaj.tytul("Ave_Maria (1).pdf"))
+    }
+}

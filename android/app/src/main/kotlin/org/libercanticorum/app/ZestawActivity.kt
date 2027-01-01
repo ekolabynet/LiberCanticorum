@@ -41,7 +41,7 @@ class ZestawActivity : BazaActivity() {
             addView(przycisk("▶  Występ – nuty na cały ekran") { wystep(0) }, FrameLayout.LayoutParams(-1, -2))
         }
         list.addHeaderView(start, null, false)
-        list.addHeaderView(tekst("Pieśń: dotknij – okno pieśni, przytrzymaj – nuty od niej.",
+        list.addHeaderView(tekst("Dotknij pieśni – okno pieśni (nuty od niej, odsłuch, tekst).",
             com.google.android.material.R.style.TextAppearance_Material3_BodySmall,
             com.google.android.material.R.attr.colorOnSurfaceVariant).apply {
             setPadding(dp(context, 20), 0, dp(context, 20), dp(context, 4))
@@ -57,11 +57,6 @@ class ZestawActivity : BazaActivity() {
                     .setPositiveButton("OK", null).setNeutralButton("Pokaż w występie") { _, _ -> wystep(i) }.show()
             } else startActivity(Intent(this, PiesnActivity::class.java).putExtra("paczka", paczka.file.absolutePath)
                 .putExtra("piesn", poz.piesn).putExtra("zestaw", intent.getIntExtra("zestaw", 0)).putExtra("poz", i))
-        }
-        list.setOnItemLongClickListener { _, _, pos, _ ->
-            val i = rows.getOrNull(pos - list.headerViewsCount)?.second ?: -1
-            if (i >= 0) wystep(i)
-            i >= 0
         }
         setContentView(list)
     }

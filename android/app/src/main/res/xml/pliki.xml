@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Pliki udostępniane innym aplikacjom na czas otwarcia (MuseScore, odtwarzacz, wysyłka do komputera):
+     tylko kopie z pamięci podręcznej, nigdy cała pamięć aplikacji. -->
+<paths>
+    <cache-path name="pliki" path="pliki/" />
+    <cache-path name="wyslij" path="wyslij/" />
+</paths>
