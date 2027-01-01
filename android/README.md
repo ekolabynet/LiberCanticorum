@@ -98,13 +98,14 @@ APK: `android/app/build/outputs/apk/debug/app-debug.apk`.
    - na telefonie – akordy nad tekstem (zapis akordów z programu), wszystkie zwrotki, transpozycja;
    - na komputerze – generowanie nut „melodia (sopran) + akordy + dalsze zwrotki” przez MuseScore, gotowy PDF
      w paczce na telefon.
-3. **Samodzielna nauka głosów z MIDI** – dla chórzystów w domu i dla dyrygenta scholi w czasie próby:
+3. **Okno Slajdy:** slajdy na drugim ekranie – telewizor albo rzutnik przez przejściówkę USB-C → HDMI albo
+   Miracast (Smart View). Na telefonie pilot z podglądem następnego slajdu. Również awaryjnie w czasie Mszy.
+4. **Samodzielna nauka głosów z MIDI** – dla chórzystów w domu i dla dyrygenta scholi w czasie próby:
    - mój głos głośniej, sam albo bez mojego;
    - tempo, pętla fragmentu;
    - tryb próby z dużymi przyciskami S / A / T / B / wszystkie.
-4. Nagrania (MP3 głosów i wykonań) z tempem i pętlą.
-5. W drugą stronę: układanie i poprawianie występów na telefonie, notatki, eksport do programu na komputerze.
-6. Prosty edytor melodii, z wpisywaniem jak w MuseScore (litery C D E F G A H, cyfry to długości) – zapis MusicXML do komputera.
-7. Awaryjnie w czasie Mszy: slajdy na rzutniku z telefonu (HDMI, Miracast), telefon jako pilot.
+5. Nagrania (MP3 głosów i wykonań) z tempem i pętlą.
+6. W drugą stronę: układanie i poprawianie występów na telefonie, notatki, eksport do programu na komputerze.
+7. Prosty edytor melodii, z wpisywaniem jak w MuseScore (litery C D E F G A H, cyfry to długości) – zapis MusicXML do komputera.
 8. Opcjonalnie, w osobnej wersji: pobieranie paczek z prywatnego repozytorium GitHub albo z folderu Dysku Google.
    Tylko ta wersja będzie miała dostęp do internetu.
