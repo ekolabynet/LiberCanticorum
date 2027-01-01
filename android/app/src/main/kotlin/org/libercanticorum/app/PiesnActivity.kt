@@ -86,10 +86,16 @@ class PiesnActivity : BazaActivity() {
         }
 
         val nuty = piesn.nuty()
+        val xmle = piesn.musicxml()
         naglowek("Nuty")
-        if (nuty.isEmpty()) l.addView(tekst("W paczce nie ma nut tej pieśni.", MR.style.TextAppearance_Material3_BodyLarge, MR.attr.colorOnSurfaceVariant))
-        else {
-            przycisk("🎼  Nuty na cały ekran" + if (nuty.size > 1) " (${nuty.size} pliki)" else "", "wypelniony") { _ ->
+        xmle.forEach { (nazwa, ref) ->
+            przycisk("🎼  Nuty z akordami i zwrotkami" + if (xmle.size > 1) " – $nazwa" else "", "wypelniony") { _ ->
+                NutyXmlActivity.otworz(this, paczka, nazwa, ref, piesn.title)
+            }
+        }
+        if (nuty.isEmpty() && xmle.isEmpty()) l.addView(tekst("W paczce nie ma nut tej pieśni.", MR.style.TextAppearance_Material3_BodyLarge, MR.attr.colorOnSurfaceVariant))
+        else if (nuty.isNotEmpty()) {
+            przycisk("📄  Nuty PDF na cały ekran" + if (nuty.size > 1) " (${nuty.size} pliki)" else "", if (xmle.isEmpty()) "wypelniony" else "tonalny") { _ ->
                 val i = Intent(this, WystepActivity::class.java).putExtra("paczka", path)
                 val p = poz
                 if (p != null && zi >= 0) i.putExtra("zestaw", zi).putExtra("start", intent.getIntExtra("poz", 0))
@@ -118,9 +124,12 @@ class PiesnActivity : BazaActivity() {
                 if (ms.nuty().isNotEmpty()) przycisk("🎼  Pobrane nuty na cały ekran") { _ ->
                     startActivity(Intent(this, WystepActivity::class.java).putExtra("paczka", m.file.absolutePath).putExtra("piesn", ms.index))
                 }
+                ms.musicxml().forEach { (nazwa, ref) ->
+                    przycisk("🎼  Nuty z akordami – $nazwa", "wypelniony") { _ -> NutyXmlActivity.otworz(this, m, nazwa, ref, piesn.title) }
+                }
                 ms.midi().forEach { (nazwa, ref) -> przycisk("▶  🎹 $nazwa") { b -> graj(b, m, ref, nazwa) } }
                 ms.nagrania().forEach { (nazwa, ref) -> przycisk("▶  🎧 $nazwa") { b -> graj(b, m, ref, nazwa) } }
-                ms.zalaczniki.filter { it.ext in setOf("mscz", "mscx", "musicxml", "mxl", "xml") }.forEach { z ->
+                ms.zalaczniki.filter { it.ext in setOf("mscz", "mscx") }.forEach { z ->
                     przycisk("↗  Otwórz „${z.nazwa}” w…", "obrys") { _ -> otworzW(m, z.ref, z.nazwa) }
                 }
             }

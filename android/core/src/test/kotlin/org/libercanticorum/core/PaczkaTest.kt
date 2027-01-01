@@ -174,3 +174,21 @@ class MojeTest {
         assertEquals("Ave Maria", Rozpoznaj.tytul("Ave_Maria (1).pdf"))
     }
 }
+
+class MusicXmlTest {
+    private val xml = """<?xml version="1.0"?><score-partwise version="3.1"><part-list/><part id="P1"><measure number="1"><harmony><root><root-step>G</root-step></root><kind>major</kind></harmony></measure></part></score-partwise>"""
+
+    @Test fun czytaZwyklyISkompresowany() {
+        kotlin.test.assertEquals(xml, MusicXml.tekst(xml.toByteArray()))
+        val bo = java.io.ByteArrayOutputStream()
+        java.util.zip.ZipOutputStream(bo).use { z ->
+            z.putNextEntry(java.util.zip.ZipEntry("META-INF/container.xml"))
+            z.write("""<container><rootfiles><rootfile full-path="a/nuty.xml"/></rootfiles></container>""".toByteArray())
+            z.putNextEntry(java.util.zip.ZipEntry("a/inne.xml")); z.write("<x/>".toByteArray())
+            z.putNextEntry(java.util.zip.ZipEntry("a/nuty.xml")); z.write(xml.toByteArray())
+        }
+        kotlin.test.assertEquals(xml, MusicXml.tekst(bo.toByteArray()))
+        kotlin.test.assertTrue(MusicXml.maAkordy(xml))
+        kotlin.test.assertFailsWith<IllegalArgumentException> { MusicXml.tekst("<html/>".toByteArray()) }
+    }
+}

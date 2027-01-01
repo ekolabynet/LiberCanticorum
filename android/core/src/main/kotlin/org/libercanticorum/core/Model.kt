@@ -38,6 +38,9 @@ data class Piesn(
             zalaczniki.filter { it.ext in Paczka.SCORE_SOURCES && it.mid != null }.map { it.nazwa to it.mid!! }
 
     fun nagrania(): List<Pair<String, Ref>> = zalaczniki.filter { it.ext in Paczka.AUDIO }.map { it.nazwa to it.ref }
+
+    /** Pliki MusicXML – nuty z akordami, zwrotkami i transpozycją rysowane w aplikacji. */
+    fun musicxml(): List<Pair<String, Ref>> = zalaczniki.filter { it.ext in Paczka.MUSICXML }.map { it.nazwa to it.ref }
 }
 
 /** Tekst dnia do standardowej melodii (antyfona, psalm, aklamacja) – z programu na komputerze. */

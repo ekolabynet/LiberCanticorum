@@ -1,0 +1,4 @@
+verovio.js – Verovio 6.5.0 (pakiet npm „verovio”, plik dist/verovio-toolkit-wasm.js, bez zmian).
+Licencja: GNU LGPL 3.0. Źródła: https://github.com/rism-digital/verovio  (wersja 6.5.0)
+Autorzy: RISM Digital Center i współtwórcy Verovio.
+nuty.html, nuty.js – Liber Canticorum, GNU GPL 3.0 lub późniejsza.

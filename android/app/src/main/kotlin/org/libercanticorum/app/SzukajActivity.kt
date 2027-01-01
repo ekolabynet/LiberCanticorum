@@ -85,7 +85,7 @@ class SzukajActivity : BazaActivity() {
             override fun getItemId(position: Int) = position.toLong()
             override fun getView(position: Int, convertView: View?, parent: ViewGroup?): View {
                 val (p, s) = wyniki[position]
-                val opis = listOf(if (p.rodzaj == "moje") "📥 pobrane" else "", if (s.nuty().isNotEmpty()) "🎼 nuty" else "bez nut",
+                val opis = listOf(if (p.rodzaj == "moje") "📥 pobrane" else "", if (s.musicxml().isNotEmpty()) "🎼 nuty z akordami" else if (s.nuty().isNotEmpty()) "🎼 nuty" else "bez nut",
                                   if (s.midi().isNotEmpty()) "🎹 MIDI" else "", if (s.nagrania().isNotEmpty()) "🎧 nagrania" else "",
                                   s.zrodlo).filter { it.isNotBlank() }
                 return karta(s.title, opis.joinToString(" · "))
@@ -117,8 +117,8 @@ class SzukajActivity : BazaActivity() {
         zapytanie = t
         wyniki = indeksy.flatMap { (p, ix) -> ix.szukaj(t).map { p to it } }.filter { (_, s) ->
             when (tryb) {
-                "nuty" -> s.nuty().isNotEmpty()
-                "proba" -> s.midi().isNotEmpty() || s.nagrania().isNotEmpty()
+                "nuty" -> s.nuty().isNotEmpty() || s.musicxml().isNotEmpty()
+                "proba" -> s.midi().isNotEmpty() || s.nagrania().isNotEmpty() || s.musicxml().isNotEmpty()
                 else -> true
             }
         }

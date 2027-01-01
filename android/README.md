@@ -8,6 +8,21 @@ i nauki. Działa bez internetu.
 Kolejne wersje z GitHuba instalują się na poprzednią bez odinstalowywania (od budowania ze stałym kluczem, styczeń 2027).
 Odcisk klucza jest w podsumowaniu każdego budowania w zakładce Actions.
 
+## Wersja 0.4.0: nuty z akordami z MusicXML, rysowane w aplikacji
+
+- Pieśń z plikiem **MusicXML** (`.musicxml`, `.mxl`, `.xml` – z bazy albo pobrany z MuseScore) ma w oknie pieśni
+  przycisk **🎼 Nuty z akordami i zwrotkami**. Nuty rysuje aplikacja, bez internetu.
+- Pasek pod nutami:
+  - **♭ − / + ♯** – transpozycja o półton (−6…+6), zapamiętana dla pieśni;
+  - **Melodia / Głosy** – sama melodia (pierwszy głos) z akordami i wszystkimi zwrotkami albo wszystkie głosy;
+  - **A− / A+** – wielkość nut (układ na nowo do szerokości ekranu); rozsuwanie dwoma palcami też działa;
+  - **▶** – odsłuch MIDI z bieżącą transpozycją i widokiem.
+- Akordy po polsku (H zamiast B, B zamiast B♭) – do wyłączenia w menu ⋮.
+- Pliki MuseScore (`.mscz`) nadal otwierasz przyciskiem „Otwórz w…”. W kolejnym kroku program na komputerze sam
+  dołoży do paczki na telefon MusicXML i PDF z plików MuseScore.
+- Nuty rysuje **Verovio 6.5.0** (GNU LGPL 3.0, https://github.com/rism-digital/verovio), dołączone bez zmian
+  w `app/src/main/assets/nuty/` – opis w `LICENCJE.txt` obok.
+
 ## Wersja 0.3.0: kafle jak zakładki na komputerze, nuty z MuseScore, prostsze przepływy
 
 - **Ekran startowy – kafle w kolejności zakładek programu na komputerze:** Teksty, Slajdy (wkrótce), Nuty, Kalendarz,
@@ -100,9 +115,9 @@ APK: `android/app/build/outputs/apk/debug/app-debug.apk`.
 1. ✅ Nuty na występ, cała baza, wyszukiwanie (0.1.0); Material 3, okna, powiększanie (0.2.0); kafle, nuty
    z MuseScore, pobrane na telefonie (0.3.0).
 2. **Nuty z akordami dla organisty:**
-   - na telefonie – akordy nad tekstem (zapis akordów z programu), wszystkie zwrotki, transpozycja;
-   - na komputerze – generowanie nut „melodia (sopran) + akordy + dalsze zwrotki” przez MuseScore, gotowy PDF
-     w paczce na telefon.
+   - ✅ na telefonie – nuty z MusicXML: melodia z akordami i zwrotkami, transpozycja (0.4.0);
+   - na komputerze – MusicXML i PDF z plików MuseScore dokładane do paczki na telefon;
+   - akordy nad tekstem (zapis akordów z programu) dla pieśni bez nut.
 3. **Okno Slajdy:** slajdy na drugim ekranie – telewizor albo rzutnik przez przejściówkę USB-C → HDMI albo
    Miracast (Smart View). Na telefonie pilot z podglądem następnego slajdu. Również awaryjnie w czasie Mszy.
 4. **Samodzielna nauka głosów z MIDI** – dla chórzystów w domu i dla dyrygenta scholi w czasie próby:

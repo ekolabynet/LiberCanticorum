@@ -32,6 +32,8 @@ class Paczka(val file: File) : Closeable {
         val MIDI = setOf("mid", "midi", "kar")
         val AUDIO = setOf("mp3", "ogg", "oga", "opus", "wav", "flac", "m4a", "aac")
         val SCORE_SOURCES = setOf("mscz", "mscx", "musicxml", "mxl", "xml")
+        /** MusicXML – nuty z akordami i zwrotkami rysowane w aplikacji. */
+        val MUSICXML = setOf("musicxml", "mxl", "xml")
         val ALLOWED = PDF + MIDI + AUDIO + SCORE_SOURCES + setOf("jpg", "jpeg", "png", "txt", "docx", "odt")
         private val SHA_RE = Regex("[0-9a-f]{64}")
     }

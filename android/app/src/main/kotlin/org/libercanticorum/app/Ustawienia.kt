@@ -40,6 +40,10 @@ object Ustawienia {
         sp(c).edit().putString("ms_cel", t).putLong("ms_czas", System.currentTimeMillis()).apply()
 
     /** Wielkość tekstu (plan, teksty) w sp. */
+    /** Akordy w nutach MusicXML po polsku: H zamiast B, B zamiast B♭. */
+    fun polskieAkordy(c: Context) = sp(c).getBoolean("polskie_akordy", true)
+    fun setPolskieAkordy(c: Context, v: Boolean) = sp(c).edit().putBoolean("polskie_akordy", v).apply()
+
     fun tekst(c: Context) = sp(c).getFloat("tekst", 20f)
     fun setTekst(c: Context, v: Float) = sp(c).edit().putFloat("tekst", v.coerceIn(12f, 40f)).apply()
 }
