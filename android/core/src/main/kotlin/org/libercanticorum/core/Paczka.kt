@@ -52,6 +52,11 @@ class Paczka(val file: File) : Closeable {
     val songs: List<Piesn>
     val zestawy: List<Zestaw>
     val style: Map<String, Map<String, Any?>>
+    /** Surowe wpisy z manifestu: pieśni i występy (do zapisu zmienionego występu w telefonie). */
+    val surowePiesni: List<Map<String, Any?>>
+    val suroweZestawy: List<Map<String, Any?>>
+    /** Występ zmieniony albo ułożony w telefonie: {"id", "zrodlo"} (pusty – paczka z komputera). */
+    val lokalny: Map<String, Any?>
 
     init {
         try {
@@ -75,6 +80,9 @@ class Paczka(val file: File) : Closeable {
             songs = raw.mapIndexedNotNull { idx, r -> (r as? Map<*, *>)?.let { song(it.obj(), idx) } }
             zestawy = m["zestawy"].list().mapNotNull { (it as? Map<*, *>)?.let { z -> zestaw(z.obj()) } }
             style = m["style_tekstu"].obj().mapValues { it.value.obj() }
+            surowePiesni = raw.map { (it as? Map<*, *>)?.obj() ?: emptyMap() }
+            suroweZestawy = m["zestawy"].list().mapNotNull { (it as? Map<*, *>)?.obj() }
+            lokalny = m["lokalny"].obj()
         } catch (e: Exception) {
             zip.close()
             throw e

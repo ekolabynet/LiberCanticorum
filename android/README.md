@@ -8,6 +8,19 @@ i nauki. Działa bez internetu.
 Kolejne wersje z GitHuba instalują się na poprzednią bez odinstalowywania (od budowania ze stałym kluczem, styczeń 2027).
 Odcisk klucza jest w podsumowaniu każdego budowania w zakładce Actions.
 
+## Wersja 0.9.0: zmiana występów w telefonie – na próbie i bez komputera
+
+- **W zestawie: „✎ Zmień występ”.** Występ z paczki z komputera – telefon robi jego kopię i ją zmieniasz
+  (oryginał w kalendarzu zastępuje kopia). Występ ułożony w telefonie – od razu do zmiany.
+- **Okno zmiany:** dane występu (nazwa, data, godzina, miejsce), kolejność (▲ ▼), **➕ Pieśń** (wyszukiwanie w bazie
+  i pobranych), **➕ Tekst** (czytany, uwaga dla muzyków, ogłoszenie, do nauki), dotknięcie pozycji – **część Mszy,
+  tonacja, wykonawca, aranżacja, uwagi, na co zwrócić uwagę** albo usunięcie. Zmiany zapisują się same.
+- **„✔ Gotowe”** zapisuje występ jako zwykłą paczkę występu (pieśni z plikami skopiowane z bazy) – działa w niej
+  wszystko: nuty, próba, plan, występ.
+- **Kalendarz → „➕ Nowy występ”** – występ od zera, z pieśni z bazy w telefonie (dla osób bez komputera).
+- **„Wyślij do komputera”** (w zestawie i w oknie zmiany): paczka występu przez mail, Dysk, komunikator; program
+  na komputerze 0.65.4+ przy imporcie dodaje pieśni i występ do zapisanych występów.
+
 ## Wersja 0.8.0: ikony, pięciolinie złączone / rozłączone, akordy wszędzie, skoki o takt
 
 - **Ikony** (monochromatyczne, Font Awesome Free – CC BY 4.0): chórzysta (mój głos, mój głośniej, tylko mój,

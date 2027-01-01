@@ -41,9 +41,16 @@ object DaneWystepu {
     }
 
     /** Okno: data (kalendarz), godzina (zegar), miejsce; po zapisaniu – [po]. */
-    fun edytuj(a: Activity, z: Zestaw, po: () -> Unit) {
-        val d = dla(a, z)
+    fun edytuj(a: Activity, z: Zestaw, po: () -> Unit) =
+        okno(a, null, dla(a, z), { _, d ->
+            sp(a).edit().putString(klucz(z), JSONObject().put("data", d.data).put("godzina", d.godzina).put("miejsce", d.miejsce).toString()).apply()
+            po()
+        }) { sp(a).edit().remove(klucz(z)).apply(); po() }
+
+    /** Okno danych występu: (nazwa – gdy nie null), data, godzina, miejsce. */
+    fun okno(a: Activity, nazwa: String?, d: Dane, zapisz: (String?, Dane) -> Unit, jakWPaczce: (() -> Unit)? = null) {
         fun pole(podp: String, wart: String) = EditText(a).apply { hint = podp; setText(wart); setSingleLine() }
+        val nazwaP = nazwa?.let { pole("Nazwa (np. Msza – niedziela, Koncert kolęd)", it).apply { inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES } }
         val data = pole("Data (dotknij – kalendarz)", d.data).apply {
             isFocusable = false
             setOnClickListener {
@@ -62,15 +69,15 @@ object DaneWystepu {
         val l = LinearLayout(a).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(a, 24), dp(a, 8), dp(a, 24), 0)
+            nazwaP?.let { addView(it) }
             addView(data); addView(godz); addView(miejsce)
         }
-        MaterialAlertDialogBuilder(a).setTitle("Dane występu").setView(l)
+        val b = MaterialAlertDialogBuilder(a).setTitle("Dane występu").setView(l)
             .setPositiveButton("Zapisz") { _, _ ->
-                sp(a).edit().putString(klucz(z), JSONObject().put("data", data.text.toString().trim())
-                    .put("godzina", godz.text.toString().trim()).put("miejsce", miejsce.text.toString().trim()).toString()).apply()
-                po()
+                zapisz(nazwaP?.text?.toString()?.trim(), Dane(data.text.toString().trim(), godz.text.toString().trim(), miejsce.text.toString().trim()))
             }
-            .setNeutralButton("Jak w paczce") { _, _ -> sp(a).edit().remove(klucz(z)).apply(); po() }
-            .setNegativeButton("Anuluj", null).show()
+            .setNegativeButton("Anuluj", null)
+        if (jakWPaczce != null) b.setNeutralButton("Jak w paczce") { _, _ -> jakWPaczce() }
+        b.show()
     }
 }

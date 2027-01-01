@@ -9,6 +9,24 @@ package org.libercanticorum.core
 class JsonException(msg: String) : Exception(msg)
 
 object Json {
+    /** Zapis wartości (mapa, lista, tekst, liczba, prawda/fałsz, null) jako JSON. */
+    fun pisz(v: Any?): String = StringBuilder().also { pisz(it, v) }.toString()
+
+    private fun pisz(sb: StringBuilder, v: Any?) {
+        when (v) {
+            null -> sb.append("null")
+            is String -> sb.append(Moje.jsonStr(v))
+            is Boolean -> sb.append(v)
+            is Int, is Long -> sb.append(v)
+            is Number -> v.toDouble().let { d -> if (d.isFinite()) { if (d == Math.floor(d) && kotlin.math.abs(d) < 1e15) sb.append(d.toLong()) else sb.append(d) } else sb.append("null") }
+            is Map<*, *> -> { sb.append('{'); var first = true
+                for ((k, x) in v) { if (!first) sb.append(", "); first = false; sb.append(Moje.jsonStr(k.toString())).append(": "); pisz(sb, x) }
+                sb.append('}') }
+            is List<*> -> { sb.append('['); v.forEachIndexed { i, x -> if (i > 0) sb.append(", "); pisz(sb, x) }; sb.append(']') }
+            else -> sb.append(Moje.jsonStr(v.toString()))
+        }
+    }
+
     private const val MAX_DEPTH = 64
 
     fun parse(text: String): Any? {
@@ -131,10 +149,10 @@ object Json {
 
 // wygodne odczyty z Map/List (manifest z obcego źródła – zawsze z domyślną wartością)
 @Suppress("UNCHECKED_CAST")
-internal fun Any?.obj(): Map<String, Any?> = this as? Map<String, Any?> ?: emptyMap()
-internal fun Any?.list(): List<Any?> = this as? List<Any?> ?: emptyList()
-internal fun Any?.text(max: Int = 2_000_000): String = ((this as? String) ?: "").take(max)
-internal fun Any?.int(): Int? = when (this) {
+fun Any?.obj(): Map<String, Any?> = this as? Map<String, Any?> ?: emptyMap()
+fun Any?.list(): List<Any?> = this as? List<Any?> ?: emptyList()
+fun Any?.text(max: Int = 2_000_000): String = ((this as? String) ?: "").take(max)
+fun Any?.int(): Int? = when (this) {
     is Long -> if (this in Int.MIN_VALUE..Int.MAX_VALUE) this.toInt() else null
     is Double -> if (this % 1.0 == 0.0 && this >= Int.MIN_VALUE && this <= Int.MAX_VALUE) this.toInt() else null
     else -> null

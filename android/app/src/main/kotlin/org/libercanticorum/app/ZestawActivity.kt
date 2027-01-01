@@ -43,7 +43,15 @@ class ZestawActivity : BazaActivity() {
             addView(przycisk("▶  Występ – nuty na cały ekran") { wystep(0) }, FrameLayout.LayoutParams(-1, -2))
         }
         list.addHeaderView(start, null, false)
-        if (prawdziwy) {                                 // dane występu: dopisz, gdy brakuje; popraw w każdej chwili
+        val lokalnyId = paczka.lokalny["id"] as? String
+        if (prawdziwy) {                                 // zmiana występu w telefonie (próba, bez komputera)
+            list.addHeaderView(FrameLayout(this).apply {
+                setPadding(dp(context, 16), 0, dp(context, 16), dp(context, 4))
+                addView(przycisk(if (lokalnyId != null) "✎  Zmień występ (kolejność, pieśni, uwagi)" else "✎  Zmień występ – kopia w telefonie", "obrys") { zmien() },
+                    FrameLayout.LayoutParams(-1, -2))
+            }, null, false)
+        }
+        if (prawdziwy && lokalnyId == null) {           // dane występu: dopisz, gdy brakuje; popraw w każdej chwili
             val btn = przycisk("", "tonalny") { }
             fun napis() { btn.text = if (DaneWystepu.brakuje(DaneWystepu.dla(this, zestaw))) "➕  Dodaj dane występu (data, godzina, miejsce)" else "✎  Dane występu" }
             btn.setOnClickListener { DaneWystepu.edytuj(this, zestaw) { napis(); podtytul() } }
@@ -78,10 +86,26 @@ class ZestawActivity : BazaActivity() {
             .putExtra("zestaw", intent.getIntExtra("zestaw", 0)).putExtra("start", i))
     }
 
+    /** Występ zmieniony w telefonie – od razu do edycji; z paczki z komputera – najpierw kopia w telefonie. */
+    private fun zmien() {
+        val id = paczka.lokalny["id"] as? String
+        if (id != null && MojeWystepy.wczytaj(this, id) != null) { EdycjaActivity.otworz(this, id); finish(); return }
+        val zi = intent.getIntExtra("zestaw", 0)
+        if (paczka.zestawy.getOrNull(zi) == null) return
+        runCatching {
+            val w = MojeWystepy.zZestawu(paczka, zi)
+            MojeWystepy.zapisz(this, w)
+            EdycjaActivity.otworz(this, w.id)
+            finish()
+        }.onFailure { e -> MaterialAlertDialogBuilder(this).setTitle("Nie udało się").setMessage(e.message).setPositiveButton("OK", null).show() }
+    }
+
     override fun onCreateOptionsMenu(menu: Menu): Boolean {
         menu.add(0, 1, 0, "▶ Występ").setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS)
         menu.add(0, 2, 1, "📄 Plan").setShowAsAction(MenuItem.SHOW_AS_ACTION_IF_ROOM)
-        menu.add(0, 3, 2, "Ustawienia")
+        menu.add(0, 4, 2, "✎ Zmień występ")
+        if (paczka.lokalny["id"] != null) menu.add(0, 5, 3, "Wyślij do komputera")
+        menu.add(0, 3, 4, "Ustawienia")
         return true
     }
 
@@ -91,6 +115,8 @@ class ZestawActivity : BazaActivity() {
             2 -> startActivity(Intent(this, PlanActivity::class.java).putExtra("paczka", paczka.file.absolutePath)
                 .putExtra("zestaw", intent.getIntExtra("zestaw", 0)))
             3 -> startActivity(Intent(this, UstawieniaActivity::class.java))
+            4 -> zmien()
+            5 -> EdycjaActivity.wyslij(this, paczka.file, zestaw.nazwa)
             else -> return super.onOptionsItemSelected(item)
         }
         return true

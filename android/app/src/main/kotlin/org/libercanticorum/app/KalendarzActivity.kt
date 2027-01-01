@@ -20,11 +20,16 @@ class KalendarzActivity : BazaActivity() {
             val dzis = LocalDate.now().toString()
             val all = ArrayList<Wyst>()
             val seen = HashSet<String>()
+            // występy zmienione w telefonie zastępują swoje oryginały z paczek
+            val ukryte = HashSet<String>()
+            for (f in bib.paczki()) runCatching { Paczka(f).use { p -> (p.lokalny["zrodlo"] as? String)?.takeIf { it.isNotBlank() }?.let { ukryte += it } } }
             for (f in bib.paczki()) {
                 runCatching {
                     Paczka(f).use { p ->
                         p.zestawy.forEachIndexed { i, z ->
-                            if (seen.add(z.nazwa + "|" + z.data)) {   // ten sam występ w paczce bazy i paczce na występ – raz
+                            val klucz = z.nazwa + "|" + z.data
+                            if (p.lokalny["id"] == null && klucz in ukryte) return@forEachIndexed
+                            if (seen.add(klucz)) {   // ten sam występ w paczce bazy i paczce na występ – raz
                                 val d = c?.let { DaneWystepu.dla(it, z) }
                                 val data = d?.data ?: z.data
                                 all += Wyst(f, i, z.nazwa, data, z.liczbaPiesni, data.isNotBlank() && data < dzis, d?.let { DaneWystepu.opis(it) } ?: z.data)
@@ -64,9 +69,23 @@ class KalendarzActivity : BazaActivity() {
             }
         }
         list.setOnItemClickListener { _, _, pos, _ ->
-            val r = rows[pos] as? Wyst ?: return@setOnItemClickListener
+            val r = rows.getOrNull(pos - list.headerViewsCount) as? Wyst ?: return@setOnItemClickListener
             startActivity(Intent(this, ZestawActivity::class.java).putExtra("paczka", r.plik.absolutePath).putExtra("zestaw", r.zestaw))
         }
+        list.addHeaderView(android.widget.FrameLayout(this).apply {
+            setPadding(dp(context, 16), dp(context, 12), dp(context, 16), dp(context, 4))
+            addView(przycisk("➕  Nowy występ", "wypelniony") { nowy() }, android.widget.FrameLayout.LayoutParams(-1, -2))
+        }, null, false)
         setContentView(list)
+    }
+
+    /** Nowy występ ułożony w telefonie: nazwa i dane, potem pieśni. */
+    private fun nowy() {
+        DaneWystepu.okno(this, "", DaneWystepu.Dane(LocalDate.now().toString(), "", ""), { n, d ->
+            val w = MojeWystepy.nowy(n?.ifBlank { null } ?: "Występ ${d.data}", d.data).apply { godzina = d.godzina; miejsce = d.miejsce }
+            runCatching { MojeWystepy.zapisz(this, w) }
+            EdycjaActivity.otworz(this, w.id)
+            finish()
+        })
     }
 }
