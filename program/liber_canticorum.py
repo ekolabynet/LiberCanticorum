@@ -65,7 +65,7 @@ from PySide6.QtWidgets import (QApplication, QCheckBox, QColorDialog, QComboBox,
 
 APP_NAME = "Liber Canticorum"
 APP_MOTTO = "wolny śpiewnik liturgiczny dla muzyków, chórów i wspólnot Kościoła"
-VERSION = "0.65.2"
+VERSION = "0.65.3"
 # Linie wydań: parzysta druga liczba (0.64, 0.66…) – wersja stabilna, tylko poprawki błędów;
 # nieparzysta (0.65, 0.67…) – wersja rozwojowa z nowymi funkcjami do wypróbowania.
 VERSION_LINE = "stabilna" if int(VERSION.split(".")[1]) % 2 == 0 else "rozwojowa"
@@ -1985,6 +1985,8 @@ class SongDB:
             att_id INTEGER PRIMARY KEY REFERENCES attachments(id) ON DELETE CASCADE, pdf BLOB, mid BLOB, made TEXT)""")
         if 'pos' not in {r['name'] for r in self.con.execute("PRAGMA table_info(derived)")}:
             self.con.execute("ALTER TABLE derived ADD COLUMN pos BLOB")     # pozycje nut (.spos) – kursor w nutach
+        if 'xml' not in {r['name'] for r in self.con.execute("PRAGMA table_info(derived)")}:
+            self.con.execute("ALTER TABLE derived ADD COLUMN xml BLOB")     # MusicXML z pliku MuseScore – na telefon
         # zapisane zestawy na Mszę (z danymi: dzień, godzina, miejsce, okres) i pobrana liturgia dnia
         self.con.execute("""CREATE TABLE IF NOT EXISTS zestawy(
             id INTEGER PRIMARY KEY, nazwa TEXT, data TEXT, dane TEXT, zmieniony TEXT)""")
@@ -2177,11 +2179,21 @@ class SongDB:
         self.con.commit()
 
     def get_derived(self, aid):
-        return self.con.execute("SELECT pdf, mid, pos FROM derived WHERE att_id=?", (aid,)).fetchone()
+        return self.con.execute("SELECT pdf, mid, pos, xml FROM derived WHERE att_id=?", (aid,)).fetchone()
 
     def set_derived(self, aid, pdf, mid, pos=None):
-        self.con.execute("INSERT OR REPLACE INTO derived(att_id, pdf, mid, pos, made) VALUES (?,?,?,?,?)",
+        """PDF, MIDI i pozycje nut; zapisany wcześniej MusicXML zostaje (nie zależy od widoczności partii)."""
+        self.con.execute("INSERT INTO derived(att_id, pdf, mid, pos, made) VALUES (?,?,?,?,?) "
+                         "ON CONFLICT(att_id) DO UPDATE SET pdf=excluded.pdf, mid=excluded.mid, pos=excluded.pos, "
+                         "made=excluded.made",
                          (aid, pdf, mid, pos, datetime.datetime.now().isoformat(timespec='seconds')))
+        self.con.commit()
+
+    def set_derived_xml(self, aid, xml):
+        """MusicXML przeliczony z pliku MuseScore (nuty z akordami i zwrotkami w aplikacji na telefon)."""
+        self.con.execute("INSERT INTO derived(att_id, xml, made) VALUES (?,?,?) "
+                         "ON CONFLICT(att_id) DO UPDATE SET xml=excluded.xml",
+                         (aid, xml, datetime.datetime.now().isoformat(timespec='seconds')))
         self.con.commit()
 
     def delete_attachment(self, aid):
@@ -8785,6 +8797,7 @@ class MainWindow(QMainWindow):
             if not path.lower().endswith(pk.EXT):
                 path += pk.EXT
             self.settings.setValue("lcpak_dir", os.path.dirname(path))
+        self.prepare_phone_scores(ids)
         QApplication.setOverrideCursor(Qt.WaitCursor)
         try:
             st = pk.export_package(self.db, ids, path, VERSION, versions=False,
@@ -8800,6 +8813,51 @@ class MainWindow(QMainWindow):
             "komunikator, Dysk Google) i otwórz w aplikacji Liber Canticorum na Androidzie: „Otwórz w…”.",
             a=path, b=st['piesni'], c=st['pliki'], d=pk._human(st['bajty'])))
         return path
+
+    def prepare_phone_scores(self, ids):
+        """Pliki MuseScore (.mscz, .mscx) w pieśniach: MusicXML (nuty z akordami i zwrotkami w telefonie), PDF i MIDI
+        przez MuseScore – raz, potem z bazy. Bez MuseScore: paczka powstaje bez nich (plik MuseScore jest w niej)."""
+        todo = []
+        for sid in ids:
+            for a in self.db.attachments(sid):
+                if not a['name'].lower().endswith(('.mscz', '.mscx')):
+                    continue
+                d = self.db.get_derived(a['id'])
+                need = [out for out, col in (('musicxml', 'xml'), ('pdf', 'pdf'), ('mid', 'mid')) if not (d and d[col])]
+                if need:
+                    todo.append((a['id'], need))
+        if not todo:
+            return 0
+        exe = self.musescore()
+        if not exe:
+            self.statusBar().showMessage(_ui("Brak MuseScore – pliki MuseScore trafią do paczki bez MusicXML i PDF "
+                                             "(Ustawienia → MuseScore)."), 10000)
+            return 0
+        import modul_nuty
+        from PySide6.QtWidgets import QProgressDialog
+        pd = QProgressDialog(_ui("MuseScore przygotowuje nuty na telefon (MusicXML, PDF, MIDI)…"), _ui("Pomiń"),
+                             0, len(todo), self)
+        pd.setWindowModality(Qt.WindowModal)
+        pd.setMinimumDuration(300)
+        done = 0
+        for i, (aid, need) in enumerate(todo):
+            if pd.wasCanceled():
+                break
+            pd.setValue(i)
+            QApplication.processEvents()
+            row = self.db.attachment(aid)
+            if not row:
+                continue
+            res = modul_nuty.convert_score(exe, row['name'], bytes(row['data'] or b''), outs=tuple(need))
+            if res.get('musicxml'):
+                self.db.set_derived_xml(aid, res['musicxml'])
+            if res.get('pdf') or res.get('mid'):
+                d = self.db.get_derived(aid)
+                self.db.set_derived(aid, res.get('pdf') or (d['pdf'] if d else None),
+                                    res.get('mid') or (d['mid'] if d else None), d['pos'] if d else None)
+            done += 1
+        pd.close()
+        return done
 
     def export_phone_database(self, path=None):
         """Cała baza na telefon (.lcpak): wszystkie pieśni z nutami, MIDI i nagraniami (bez filmów) oraz wszystkie
@@ -8830,6 +8888,7 @@ class MainWindow(QMainWindow):
             if not path.lower().endswith(pk.EXT):
                 path += pk.EXT
             self.settings.setValue("lcpak_dir", os.path.dirname(path))
+        self.prepare_phone_scores(ids)
         from PySide6.QtWidgets import QProgressDialog
         pd = QProgressDialog(_ui("Zapisuję bazę na telefon…"), None, 0, len(ids), self)
         pd.setMinimumDuration(300)

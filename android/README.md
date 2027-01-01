@@ -8,6 +8,11 @@ i nauki. Działa bez internetu.
 Kolejne wersje z GitHuba instalują się na poprzednią bez odinstalowywania (od budowania ze stałym kluczem, styczeń 2027).
 Odcisk klucza jest w podsumowaniu każdego budowania w zakładce Actions.
 
+## Wersja 0.4.1: nuty z akordami także z plików MuseScore
+
+- Pieśni z plikiem MuseScore (`.mscz`) z paczki programu 0.65.3 lub nowszego mają przycisk **🎼 Nuty z akordami
+  i zwrotkami**. MusicXML przelicza wcześniej MuseScore na komputerze.
+
 ## Wersja 0.4.0: nuty z akordami z MusicXML, rysowane w aplikacji
 
 - Pieśń z plikiem **MusicXML** (`.musicxml`, `.mxl`, `.xml` – z bazy albo pobrany z MuseScore) ma w oknie pieśni
@@ -116,7 +121,7 @@ APK: `android/app/build/outputs/apk/debug/app-debug.apk`.
    z MuseScore, pobrane na telefonie (0.3.0).
 2. **Nuty z akordami dla organisty:**
    - ✅ na telefonie – nuty z MusicXML: melodia z akordami i zwrotkami, transpozycja (0.4.0);
-   - na komputerze – MusicXML i PDF z plików MuseScore dokładane do paczki na telefon;
+   - ✅ na komputerze – MusicXML i PDF z plików MuseScore dokładane do paczki na telefon (program 0.65.3);
    - akordy nad tekstem (zapis akordów z programu) dla pieśni bez nut.
 3. **Okno Slajdy:** slajdy na drugim ekranie – telewizor albo rzutnik przez przejściówkę USB-C → HDMI albo
    Miracast (Smart View). Na telefonie pilot z podglądem następnego slajdu. Również awaryjnie w czasie Mszy.

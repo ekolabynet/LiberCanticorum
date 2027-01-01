@@ -7,6 +7,7 @@ Format: ZIP, w środku
   manifest.json            – opis paczki i pieśni (tekst, akordy, ustawienia slajdów, wersje tekstu, opisy plików)
   pliki/NNNN/…             – załączniki: nuty (PDF, MuseScore, MusicXML), nagrania, obrazy…
   pochodne/NNNN.pdf|mid|pos – podgląd nut przeliczony przez MuseScore (na drugim komputerze MuseScore niepotrzebny)
+  pochodne/NNNN.musicxml – MusicXML z pliku MuseScore (aplikacja na telefon rysuje z niego nuty z akordami)
   tla/…                    – własne tło slajdów (obraz spoza folderu tla programu)
 
 Paczka na telefon (od 0.65.2) ma w manifeście także 'zestawy' (kolejność występu, części, uwagi, tekst dnia,
@@ -133,9 +134,12 @@ def export_package(db, ids, path, app_version="", attachments=True, derived=True
                                                                                   '.jpeg', '.png', '.mscz', '.mxl'))}
                         if derived:
                             d = db.get_derived(a['id'])
-                            if d and (d['pdf'] or d['mid'] or d['pos']):
-                                att['pochodne'] = {kind: put(f"pochodne/{base[6:]}.{kind}", bytes(d[kind]))
-                                                   for kind in ('pdf', 'mid', 'pos') if d[kind]}
+                            kinds = [('pdf', 'pdf'), ('mid', 'mid'), ('pos', 'pos')]
+                            if d is not None and 'xml' in d.keys():
+                                kinds.append(('musicxml', 'xml'))
+                            if d and any(d[col] for _, col in kinds):
+                                att['pochodne'] = {kind: put(f"pochodne/{base[6:]}.{kind}", bytes(d[col]))
+                                                   for kind, col in kinds if d[col]}
                         rec['att'].append(att)
                 if versions:
                     rec['wersje'] = [{'nazwa': v['nazwa'] or '', 'refren': v['refren'] or '', 'zwrotki': v['zwrotki'] or '',

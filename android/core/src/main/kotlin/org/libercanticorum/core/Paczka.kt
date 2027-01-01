@@ -99,7 +99,7 @@ class Paczka(val file: File) : Closeable {
             val ext = name.substringAfterLast('.', "").lowercase()
             if (ext !in ALLOWED) return@mapNotNull null
             val d = a["pochodne"].obj()
-            Zalacznik(name, ext, a["opis"].text(500), ref, ref(d["pdf"]), ref(d["mid"]))
+            Zalacznik(name, ext, a["opis"].text(500), ref, ref(d["pdf"]), ref(d["mid"]), ref(d["musicxml"]))
         }
         val cfg = r["config"].obj()
         return Piesn(

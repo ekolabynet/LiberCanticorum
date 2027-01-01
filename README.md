@@ -1,6 +1,6 @@
 <p align="center"><img src="program/ikony/liber_canticorum_128.png" width="128" alt="Liber Canticorum"></p>
 
-# Liber Canticorum 0.65.2
+# Liber Canticorum 0.65.3
 *Wolny śpiewnik liturgiczny dla muzyków, chórów i wspólnot Kościoła*  
 *A free liturgical songbook for musicians, choirs and Church communities*
 
@@ -189,6 +189,16 @@ Wygląd: jasny pergamin bez ozdobników, w prawym dolnym rogu inicjał „C” z
 (Ustawienia → „Wygląd: jasny pergamin” – można wyłączyć).
 
 ## Krok po kroku: nowe funkcje
+
+**Nowość w 0.65.3 (wersja rozwojowa) – nuty z akordami na telefonie z plików MuseScore.**
+Aplikacja na Androida (od wersji 0.4.0) sama rysuje nuty z plików MusicXML: melodię z akordami i wszystkimi
+zwrotkami, z transpozycją. Teraz program na komputerze dokłada MusicXML także do pieśni zapisanych w MuseScore:
+1. Przy tworzeniu **📱 Paczki na telefon** albo **📱 Całej bazy na telefon** program sprawdza pliki `.mscz` i `.mscx`.
+2. Czego brakuje (MusicXML, PDF, MIDI), MuseScore przelicza raz i zapamiętuje w bazie. Następnym razem paczka
+   powstaje od razu. Przeliczanie możesz pominąć przyciskiem „Pomiń”.
+3. Na telefonie taka pieśń ma przycisk **🎼 Nuty z akordami i zwrotkami**.
+- Bez MuseScore paczka powstaje jak dotąd, z samym plikiem MuseScore.
+- Paczkę nadal wczytuje każda wersja programu na komputerze (nowe pole w paczce jest pomijane).
 
 **Nowość w 0.65.2 (wersja rozwojowa) – paczki dla aplikacji Liber Canticorum na Androida.**
 Aplikacja na telefon i tablet organisty i chórzysty jest w folderze `android/` (opis i instalacja:
@@ -600,7 +610,7 @@ Pole **„Słowa na dole”** włącza i wyłącza duże słowa bieżącej frazy
 Po rozpakowaniu w folderze są tylko programy do uruchamiania i ten folder `program`:
 
 ```
-LiberCanticorum_0.65.2/
+LiberCanticorum_0.65.3/
 ├── Liber Canticorum.bat       ← Windows (po 1. starcie obok pojawi się skrót z ikoną)
 ├── Liber Canticorum.desktop   ← Linux (ikona pojawi się po 1. starcie)
 ├── Liber Canticorum.command   ← macOS

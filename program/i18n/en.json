@@ -2241,6 +2241,9 @@
   "Zapisz paczkę na telefon": "Save package for phone",
   "Zapisz całą bazę na telefon": "Save whole library for phone",
   "Nie udało się zapisać paczki: {a}": "Could not save the package: {a}",
-  "Baza jest pusta.": "The library is empty."
+  "Baza jest pusta.": "The library is empty.",
+  "Brak MuseScore – pliki MuseScore trafią do paczki bez MusicXML i PDF (Ustawienia → MuseScore).": "No MuseScore – MuseScore files go into the package without MusicXML and PDF (Settings → MuseScore).",
+  "MuseScore przygotowuje nuty na telefon (MusicXML, PDF, MIDI)…": "MuseScore is preparing scores for the phone (MusicXML, PDF, MIDI)…",
+  "Pomiń": "Skip"
  }
 }

@@ -12,6 +12,8 @@ data class Zalacznik(
     val ref: Ref,
     val pdf: Ref?,
     val mid: Ref?,
+    /** MusicXML przeliczony z pliku MuseScore na komputerze – nuty z akordami w aplikacji. */
+    val xml: Ref? = null,
 )
 
 data class Piesn(
@@ -40,7 +42,9 @@ data class Piesn(
     fun nagrania(): List<Pair<String, Ref>> = zalaczniki.filter { it.ext in Paczka.AUDIO }.map { it.nazwa to it.ref }
 
     /** Pliki MusicXML – nuty z akordami, zwrotkami i transpozycją rysowane w aplikacji. */
-    fun musicxml(): List<Pair<String, Ref>> = zalaczniki.filter { it.ext in Paczka.MUSICXML }.map { it.nazwa to it.ref }
+    fun musicxml(): List<Pair<String, Ref>> =
+        zalaczniki.filter { it.ext in Paczka.MUSICXML }.map { it.nazwa to it.ref } +
+            zalaczniki.filter { it.ext !in Paczka.MUSICXML && it.xml != null }.map { it.nazwa to it.xml!! }
 }
 
 /** Tekst dnia do standardowej melodii (antyfona, psalm, aklamacja) – z programu na komputerze. */

@@ -2290,6 +2290,9 @@
   "Zapisz paczkę na telefon": "Hifadhi kifurushi cha simu",
   "Zapisz całą bazę na telefon": "Hifadhi hifadhidata yote kwa simu",
   "Nie udało się zapisać paczki: {a}": "Imeshindikana kuhifadhi kifurushi: {a}",
-  "Baza jest pusta.": "Hifadhidata ni tupu."
+  "Baza jest pusta.": "Hifadhidata ni tupu.",
+  "Brak MuseScore – pliki MuseScore trafią do paczki bez MusicXML i PDF (Ustawienia → MuseScore).": "Hakuna MuseScore – faili za MuseScore zitaingia kwenye kifurushi bila MusicXML na PDF (Mipangilio → MuseScore).",
+  "MuseScore przygotowuje nuty na telefon (MusicXML, PDF, MIDI)…": "MuseScore inaandaa nota kwa simu (MusicXML, PDF, MIDI)…",
+  "Pomiń": "Ruka"
  }
 }
