@@ -307,3 +307,30 @@ class RozdzielTest {
         assertEquals(4, z.glosy.size)
     }
 }
+
+class AkompaniamentTest {
+    @Test fun organyNieSaDzielone() {
+        assertEquals("K", Midi.rodzajZNazwy("Organy"))
+        assertEquals("K", Midi.rodzajZNazwy("Piano"))
+        assertEquals("K", Midi.rodzajZNazwy("Akompaniament (Organy)"))
+        assertEquals("A", Midi.rodzajZNazwy("Alto"))
+        // ścieżka „Organ” z trójdźwiękami + dwa głosy śpiewane – bez rozdzielania
+        fun sc(ev: ByteArray): ByteArray { val e = ev + byteArrayOf(0, 0xFF.toByte(), 0x2F, 0)
+            return "MTrk".toByteArray() + java.nio.ByteBuffer.allocate(4).putInt(e.size).array() + e }
+        fun akordy(nazwa: String, ch: Int, grupy: List<List<Int>>): ByteArray {
+            var e = byteArrayOf(0, 0xFF.toByte(), 3, nazwa.length.toByte()) + nazwa.toByteArray()
+            for (g in grupy) {
+                g.forEach { n -> e += byteArrayOf(0, (0x90 or ch).toByte(), n.toByte(), 80) }
+                g.forEachIndexed { i, n -> e += (if (i == 0) byteArrayOf(0x83.toByte(), 0x60) else byteArrayOf(0)) + byteArrayOf((0x80 or ch).toByte(), n.toByte(), 0) }
+            }
+            return e
+        }
+        val plik = "MThd".toByteArray() + byteArrayOf(0, 0, 0, 6, 0, 1, 0, 2, 1, 0xE0.toByte()) +
+            sc(akordy("Organ", 0, listOf(listOf(55, 59, 62), listOf(60, 64, 67), listOf(62, 66, 69)))) +
+            sc(akordy("Soprano", 1, listOf(listOf(71), listOf(72), listOf(74))))
+        val m = Midi.czytaj(plik)
+        assertEquals(listOf("K", "S"), m.glosy.map { it.rodzaj })
+        assertFalse(m.doRozdzielenia())
+        assertEquals(2, m.rozdzielone().glosy.size)
+    }
+}

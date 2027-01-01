@@ -8,6 +8,20 @@ i nauki. Działa bez internetu.
 Kolejne wersje z GitHuba instalują się na poprzednią bez odinstalowywania (od budowania ze stałym kluczem, styczeń 2027).
 Odcisk klucza jest w podsumowaniu każdego budowania w zakładce Actions.
 
+## Wersja 0.7.0: trzy widoki – Organista, Chórzysta, Dyrygent; akordy z czterogłosu
+
+- **Jedno okno, trzy rozłączne widoki** (przełącznik u góry). Każdy ma swój kolor i swoje **okrągłe przyciski**
+  na pasku nad odtwarzaczem, a panele boczne pokazują tylko to, co w nim potrzebne:
+  - **Organista** (złoty): ♭ / ♯ transpozycja, **1 linia** (melodia ze zwrotkami) albo całość, **akordy** –
+    z nut, a gdy ich nie ma – **ułożone z czterogłosu** (na każdą miarę, gdy zmienia się harmonia; z basem po ukośniku);
+  - **Chórzysta** (morski): mój głos, Mój ↑, Tylko, Bez, SATB;
+  - **Dyrygent** (bordo): S, A, T, B (i Ak – akompaniament) – jeden głos; SATB – wszystkie. Bez „mojego głosu”.
+- **Głosy z nut MusicXML rozdzielane według zapisu w pliku** (partia, pięciolinia, numer głosu) – czterogłos na dwóch
+  pięcioliniach daje dokładnie Sopran, Alt, Tenor, Bas.
+- **Akompaniament** (partia w akordach: organy, fortepian) zostaje **jednym głosem** – brzmi jak organy albo fortepian.
+  O podziale decyduje treść: dwudźwięki to dwa głosy śpiewane, pełne akordy to akompaniament.
+- **Wielkość przycisków** 80–150% (Ustawienia). Przycisk „Wszystkie” → **SATB**.
+
 ## Wersja 0.6.1: dane występu, nuty PDF w próbie
 
 - Występ pokazuje datę, godzinę i miejsce (paczki z programu 0.65.4+). Gdy czegoś brakuje – w zestawie przycisk

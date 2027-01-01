@@ -8,6 +8,9 @@ import android.graphics.pdf.PdfRenderer
 import android.os.ParcelFileDescriptor
 import android.widget.ImageView
 import android.content.Context
+import android.content.res.ColorStateList
+import androidx.core.graphics.ColorUtils
+import com.google.android.material.button.MaterialButtonToggleGroup
 import android.content.Intent
 import android.media.MediaPlayer
 import android.os.Bundle
@@ -74,7 +77,12 @@ class ProbaActivity : BazaActivity() {
     private var tempo = 1.0
     private var metronom = false
     private var transpozycja = 0
-    private var melodia = false
+    private var tryb = "chorzysta"            // organista, chorzysta, dyrygent – trzy rozłączne widoki
+    private var widok = "calosc"              // linia (melodia ze zwrotkami i akordami) albo calosc
+    private var akordyAuto = true
+    private var ui = 1f                       // wielkość przycisków (0,8–1,5)
+    private lateinit var pasekTrybu: LinearLayout
+    private var dyrAktywny = -1               // dyrygent: który głos sam (−1 – SATB)
     private var skala = 45
 
     // odtwarzanie
@@ -128,7 +136,10 @@ class ProbaActivity : BazaActivity() {
         brzmienieMoje = prefs.getInt("brzmienie_moje", -1)
         metronom = prefs.getBoolean("metronom", false)
         transpozycja = prefs.getInt("t:$klucz", 0)
-        melodia = if (xmlTryb) prefs.getBoolean("melodia", MusicXml.maAkordy(xml)) else false
+        tryb = prefs.getString("tryb", "chorzysta") ?: "chorzysta"
+        widok = prefs.getString("widok:$tryb", if (tryb == "organista") "linia" else "calosc") ?: "calosc"
+        akordyAuto = prefs.getBoolean("akordy_auto", true)
+        ui = prefs.getFloat("ui", 1f).coerceIn(0.8f, 1.5f)
         skala = prefs.getInt("skala", 45)
         nazwy = HashMap(runCatching { JSONObject(prefs.getString("nazwy:$klucz", "{}") ?: "{}").let { j -> j.keys().asSequence().associate { it.toInt() to j.getString(it) } } }.getOrDefault(emptyMap()))
         rozdziel = if (prefs.contains("roz:$klucz")) prefs.getBoolean("roz:$klucz", false) else null
@@ -160,7 +171,7 @@ class ProbaActivity : BazaActivity() {
 
         // dół: odtwarzacz
         fun ikona(t: String, opis: String, akcja: () -> Unit) = przycisk(t, "tekst") { akcja() }.apply {
-            textSize = 22f; contentDescription = opis; minWidth = dp(context, 56); minimumWidth = dp(context, 56)
+            textSize = 22f * ui; contentDescription = opis; minWidth = dp(context, (56 * ui).toInt()); minimumWidth = minWidth
         }
         grajB = ikona("▶", "Graj / pauza") { grajPauza() }
         pasek = SeekBar(this).apply {
@@ -186,9 +197,24 @@ class ProbaActivity : BazaActivity() {
                 addView(ikona("⚙", "Ustawienia") { szuflady.openDrawer(Gravity.END) })
             })
         }
+        // góra: trzy widoki w jednym oknie
+        val widoki = listOf("organista" to "🎹 Organista", "chorzysta" to "🎤 Chórzysta", "dyrygent" to "🎼 Dyrygent")
+        val przelacznik = MaterialButtonToggleGroup(this).apply {
+            isSingleSelection = true; isSelectionRequired = true
+            setPadding(dp(context, 8), dp(context, 4), dp(context, 8), dp(context, 4))
+            widoki.forEachIndexed { i, (k, t) ->
+                addView(przycisk(t, "obrys") {}.apply { id = 1000 + i; textSize = 13f * ui; tag = k }, LinearLayout.LayoutParams(0, -2, 1f))
+            }
+            check(1000 + widoki.indexOfFirst { it.first == tryb }.coerceAtLeast(0))
+            addOnButtonCheckedListener { _, id, zaznaczony -> if (zaznaczony) zmienTryb(widoki[id - 1000].first) }
+        }
+        pasekTrybu = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(dp(context, 8), dp(context, 6), dp(context, 8), dp(context, 6)) }
         val tresc = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
+            addView(przelacznik, LinearLayout.LayoutParams(-1, -2))
             addView(srodek, LinearLayout.LayoutParams(-1, 0, 1f))
+            addView(HorizontalScrollView(context).apply { isFillViewport = true; setBackgroundColor(kolor(MR.attr.colorSurfaceContainerLow)); addView(pasekTrybu) },
+                LinearLayout.LayoutParams(-1, -2))
             addView(dol, LinearLayout.LayoutParams(-1, -2))
         }
 
@@ -207,6 +233,7 @@ class ProbaActivity : BazaActivity() {
         }
         setContentView(szuflady)
         budujUstawienia()
+        budujPasek()
         if (!xmlTryb) przygotujGlosy()
         else panelGlosy.addView(tekst("Przygotowuję głosy z nut…", MR.style.TextAppearance_Material3_BodyMedium, MR.attr.colorOnSurfaceVariant))
     }
@@ -256,7 +283,7 @@ class ProbaActivity : BazaActivity() {
     inner class Most {
         @JavascriptInterface fun xml(): String = this@ProbaActivity.xml
         @JavascriptInterface fun opcje(): String = JSONObject()
-            .put("transpozycja", transpozycja).put("melodia", melodia).put("skala", skala)
+            .put("transpozycja", transpozycja).put("widok", widok).put("akordy", akordyAuto).put("skala", skala)
             .put("polskie", Ustawienia.polskieAkordy(this@ProbaActivity)).toString()
         @JavascriptInterface fun narysowano(strony: Int, akordy: Int, pieciolinie: Int) =
             runOnUiThread { web?.evaluateJavascript("midiGlosy()", null) }
@@ -298,7 +325,7 @@ class ProbaActivity : BazaActivity() {
         if (zmianaUkladu || glosnosc.isEmpty()) {
             glosnosc.clear()
             nowe.glosy.forEach { glosnosc[it.nr] = 100 }
-            if (mojGlos() != null) trybMoj("glosniej")
+            if (tryb == "chorzysta" && mojGlos() != null) trybMoj("glosniej")
         }
         budujGlosy()
     }
@@ -307,35 +334,22 @@ class ProbaActivity : BazaActivity() {
         val m = midi ?: return
         val l = panelGlosy
         l.removeAllViews(); suwaki.clear()
-        l.addView(naglowek("Głosy"))
+        l.addView(naglowek(when (tryb) { "organista" -> "Głosy – organista"; "dyrygent" -> "Głosy – dyrygent"; else -> "Głosy – chórzysta" }))
+        if (tryb == "chorzysta") {
+            l.addView(naglowek("Mój głos"))
+            val wiersz = LinearLayout(this)
+            melodyczne().filter { rodzaj(it) != "K" }.forEach { g ->
+                val k = kluczGlosu(g)
+                wiersz.addView(okragly(etykieta(g), "Mój głos: ${nazwa(g)}", k == moj) { wybierzMoj(k) })
+            }
+            l.addView(HorizontalScrollView(this).apply { addView(wiersz) })
+        }
         val b = baza
         if (b != null && (b.doRozdzielenia() || rozdziel == true)) l.addView(MaterialSwitch(this).apply {
-            text = "Rozdziel głosy z pięciolinii (akordy → dwa głosy)"
+            text = "Rozdziel dwa głosy z jednej pięciolinii (dwudźwięki → dwa głosy)"
             isChecked = rozdziel ?: b.doRozdzielenia()
             setOnCheckedChangeListener { _, c -> rozdziel = c; prefs.edit().putBoolean("roz:$klucz", c).apply(); glosnosc.clear(); przygotujGlosy(); zastosujZaraz() }
         })
-
-        l.addView(naglowek("Mój głos"))
-        val wiersz = LinearLayout(this)
-        melodyczne().forEach { g ->
-            val k = kluczGlosu(g)
-            wiersz.addView(przycisk((if (k == moj) "✓ " else "") + etykieta(g), if (k == moj) "wypelniony" else "obrys") { wybierzMoj(k) }
-                .apply { contentDescription = "Mój głos: ${nazwa(g)}" },
-                LinearLayout.LayoutParams(-2, -2).apply { marginEnd = dp(this@ProbaActivity, 4) })
-        }
-        l.addView(HorizontalScrollView(this).apply { addView(wiersz) })
-        val tryby = GridLayout(this).apply { columnCount = 2 }
-        listOf("Mój głośniej" to "glosniej", "Tylko mój" to "tylko", "Bez mojego" to "bez", "Wszystkie równo" to "wszystkie").forEach { (t, k) ->
-            tryby.addView(przycisk(t, "tonalny") {
-                if (k != "wszystkie" && mojGlos() == null) Toast.makeText(this, "Najpierw wybierz swój głos.", Toast.LENGTH_SHORT).show()
-                else { trybMoj(k); pokazSuwaki(); zastosujZaraz() }
-            }, komorka())
-        }
-        l.addView(tryby)
-
-        l.addView(naglowek("Dyrygent – jeden głos"))
-        l.addView(dyrygent(56))
-
         l.addView(naglowek("Głośność i nazwy głosów"))
         m.glosy.forEach { g ->
             l.addView(LinearLayout(this).apply {
@@ -343,46 +357,113 @@ class ProbaActivity : BazaActivity() {
                 addView(tekst(nazwa(g), MR.style.TextAppearance_Material3_BodyMedium), LinearLayout.LayoutParams(0, -2, 1f))
                 if (g.kanal != 9) addView(przycisk("Nazwa…", "tekst") { zmienNazwe(g) }.apply { contentDescription = "Zmień nazwę: ${nazwa(g)}" })
             })
-            val s = Slider(this).apply {
+            val sl = Slider(this).apply {
                 valueFrom = 0f; valueTo = 127f; stepSize = 1f; value = (glosnosc[g.nr] ?: 100).toFloat()
                 contentDescription = "Głośność: ${nazwa(g)}"
                 addOnChangeListener { _, v, fromUser -> if (fromUser) { glosnosc[g.nr] = v.toInt(); zastosujPozniej() } }
             }
-            suwaki[g.nr] = s
-            l.addView(s)
+            suwaki[g.nr] = sl
+            l.addView(sl)
         }
-
-        // bez nut – na środku duże przyciski głosów
-        glownaGlosy?.let { gl ->
+        glownaGlosy?.let { gl ->            // bez nut – na środku nazwy głosów
             gl.removeAllViews()
             gl.addView(tekst(m.glosy.joinToString(" · ") { nazwa(it) }, MR.style.TextAppearance_Material3_TitleMedium))
-            gl.addView(tekst("Jeden głos – dotknij. Więcej: panel 🎚 z lewej, ustawienia ⚙ z prawej.",
-                MR.style.TextAppearance_Material3_BodySmall, MR.attr.colorOnSurfaceVariant).apply { setPadding(0, dp(context, 4), 0, dp(context, 12)) })
-            gl.addView(dyrygent(96))
+            gl.addView(tekst("Przyciski widoku są na dole, nad odtwarzaczem. Więcej: 🎚 z lewej, ⚙ z prawej.",
+                MR.style.TextAppearance_Material3_BodySmall, MR.attr.colorOnSurfaceVariant).apply { setPadding(0, dp(context, 4), 0, 0) })
+        }
+        budujPasek()
+    }
+
+    // ---------- trzy widoki: kolory, okrągłe przyciski, pasek nad odtwarzaczem ----------
+
+    private fun kolorTrybu(): Int = when (tryb) {
+        "organista" -> 0xFF7B5C1E.toInt()      // złoto-brąz
+        "dyrygent" -> 0xFF7A2E3A.toInt()       // bordo
+        else -> 0xFF1F5E5B.toInt()             // morski
+    }
+
+    /** Okrągły przycisk w kolorze widoku; aktywny – pełny kolor, pozostałe – przygaszone. */
+    private fun okragly(t: String, opis: String, aktywny: Boolean = true, akcja: () -> Unit): MaterialButton {
+        val d = dp(this, (60 * ui).toInt())
+        return MaterialButton(this).apply {
+            text = t; contentDescription = opis
+            isAllCaps = false
+            textSize = (if (t.length > 3) 13f else 19f) * ui
+            insetTop = 0; insetBottom = 0; minWidth = 0; minHeight = 0; minimumWidth = 0; minimumHeight = 0
+            setPadding(0, 0, 0, 0)
+            cornerRadius = d / 2
+            backgroundTintList = ColorStateList.valueOf(if (aktywny) kolorTrybu() else ColorUtils.setAlphaComponent(kolorTrybu(), 0x73))
+            setTextColor(0xFFFFFFFF.toInt())
+            setOnClickListener { akcja() }
+            layoutParams = LinearLayout.LayoutParams(d, d).apply { marginEnd = dp(this@ProbaActivity, 6) }
         }
     }
 
-    private fun komorka() = GridLayout.LayoutParams(GridLayout.spec(GridLayout.UNDEFINED, 1f), GridLayout.spec(GridLayout.UNDEFINED, 1f)).apply {
-        width = 0; setMargins(dp(this@ProbaActivity, 3), dp(this@ProbaActivity, 3), dp(this@ProbaActivity, 3), dp(this@ProbaActivity, 3))
+    private fun etykietaPodpis(t: String) = tekst(t, MR.style.TextAppearance_Material3_LabelMedium, MR.attr.colorOnSurfaceVariant).apply {
+        setPadding(dp(context, 4), 0, dp(context, 8), 0)
     }
 
-    private fun dyrygent(wys: Int): GridLayout {
-        val g = GridLayout(this).apply { columnCount = 3 }
-        (melodyczne().map { etykieta(it) to it.nr } + ("Wszystkie" to -1)).forEach { (t, nr) ->
-            g.addView(przycisk(t, "wypelniony") {
-                midi?.glosy?.forEach { v -> glosnosc[v.nr] = if (nr < 0 || v.nr == nr || v.kanal == 9) 100 else 0 }
-                pokazSuwaki()
-                if (player == null) graj() else zastosujZaraz()
-            }.apply {
-                textSize = 22f; minHeight = dp(this@ProbaActivity, wys)
-                contentDescription = if (nr < 0) "Wszystkie głosy" else "Tylko ${midi?.glosy?.getOrNull(nr)?.let { nazwa(it) } ?: t}"
-            }, komorka())
+    private fun budujPasek() {
+        if (!::pasekTrybu.isInitialized) return
+        val l = pasekTrybu
+        l.removeAllViews()
+        when (tryb) {
+            "organista" -> {
+                if (xmlTryb) {
+                    l.addView(okragly("♭", "Transpozycja w dół") { zmienTranspozycje(-1) })
+                    l.addView(etykietaPodpis(if (transpozycja == 0) "0" else (if (transpozycja > 0) "+" else "") + transpozycja))
+                    l.addView(okragly("♯", "Transpozycja w górę") { zmienTranspozycje(1) })
+                    l.addView(okragly(if (widok == "linia") "1 linia" else "Całość", "Widok: jedna linia albo całość", true) {
+                        ustawWidok(if (widok == "linia") "calosc" else "linia")
+                    })
+                    l.addView(okragly("Akordy", "Akordy ułożone z czterogłosu, gdy nut nie mają akordów", akordyAuto) {
+                        akordyAuto = !akordyAuto; prefs.edit().putBoolean("akordy_auto", akordyAuto).apply(); budujPasek(); budujUstawienia(); przerysuj()
+                    })
+                } else l.addView(etykietaPodpis("Organista: transpozycja i akordy – dla nut MusicXML."))
+            }
+            "chorzysta" -> {
+                val mg = mojGlos()
+                l.addView(okragly(mg?.let { etykieta(it) } ?: "Mój?", "Mój głos – wybierz") { szuflady.openDrawer(Gravity.START) })
+                listOf("Mój ↑" to "glosniej", "Tylko" to "tylko", "Bez" to "bez", "SATB" to "wszystkie").forEach { (t, k) ->
+                    l.addView(okragly(t, when (k) { "glosniej" -> "Mój głos głośniej"; "tylko" -> "Tylko mój głos"; "bez" -> "Bez mojego głosu"; else -> "Wszystkie głosy równo" }) {
+                        if (k != "wszystkie" && mg == null) { Toast.makeText(this, "Najpierw wybierz swój głos (panel 🎚).", Toast.LENGTH_SHORT).show(); szuflady.openDrawer(Gravity.START) }
+                        else { trybMoj(k); pokazSuwaki(); if (player == null) graj() else zastosujZaraz() }
+                    })
+                }
+            }
+            else -> {                               // dyrygent: jeden głos albo SATB
+                (melodyczne().map { (if (rodzaj(it) == "K") "Ak" else etykieta(it)) to it.nr } + ("SATB" to -1)).forEach { (t, nr) ->
+                    l.addView(okragly(t, if (nr < 0) "Wszystkie głosy" else "Tylko ${midi?.glosy?.getOrNull(nr)?.let { nazwa(it) } ?: t}", dyrAktywny == nr) {
+                        dyrAktywny = nr
+                        midi?.glosy?.forEach { v -> glosnosc[v.nr] = if (nr < 0 || v.nr == nr || v.kanal == 9) 100 else 0 }
+                        pokazSuwaki(); budujPasek()
+                        if (player == null) graj() else zastosujZaraz()
+                    })
+                }
+            }
         }
-        return g
+    }
+
+    private fun zmienTryb(t: String) {
+        if (t == tryb) return
+        tryb = t
+        prefs.edit().putString("tryb", t).apply()
+        val nowyWidok = prefs.getString("widok:$t", if (t == "organista") "linia" else "calosc") ?: "calosc"
+        dyrAktywny = -1
+        glosnosc.keys.toList().forEach { glosnosc[it] = 100 }
+        if (t == "chorzysta" && mojGlos() != null) trybMoj("glosniej")
+        budujGlosy(); budujUstawienia()
+        if (nowyWidok != widok) { widok = nowyWidok; przerysuj() } else zastosujZaraz()
+    }
+
+    private fun ustawWidok(w: String) {
+        widok = w
+        prefs.edit().putString("widok:$tryb", w).apply()
+        budujPasek(); budujUstawienia(); przerysuj()
     }
 
     private fun zmienNazwe(g: Midi.Glos) {
-        val opcje = listOf("Sopran" to "S", "Alt" to "A", "Tenor" to "T", "Bas" to "B", "Inny (bez nazwy)" to "", "Jak w pliku" to null)
+        val opcje = listOf("Sopran" to "S", "Alt" to "A", "Tenor" to "T", "Bas" to "B", "Akompaniament (organy, fortepian)" to "K", "Inny (bez nazwy)" to "", "Jak w pliku" to null)
         MaterialAlertDialogBuilder(this).setTitle("Głos: ${nazwa(g)}")
             .setItems(opcje.map { it.first }.toTypedArray()) { _, i ->
                 val r = opcje[i].second
@@ -419,18 +500,25 @@ class ProbaActivity : BazaActivity() {
     private fun budujUstawienia() {
         val l = panelUst
         l.removeAllViews()
+        l.addView(naglowek(when (tryb) { "organista" -> "Ustawienia – organista"; "dyrygent" -> "Ustawienia – dyrygent"; else -> "Ustawienia – chórzysta" }))
         if (xmlTryb) {
-            l.addView(naglowek("Transpozycja"))
-            l.addView(LinearLayout(this).apply {
-                gravity = Gravity.CENTER_VERTICAL
-                addView(przycisk("♭ −", "tonalny") { zmienTranspozycje(-1) })
-                addView(tekst(MusicXml.opis(transpozycja), MR.style.TextAppearance_Material3_BodyLarge).apply { gravity = Gravity.CENTER }, LinearLayout.LayoutParams(0, -2, 1f))
-                addView(przycisk("+ ♯", "tonalny") { zmienTranspozycje(1) })
-            })
+            if (tryb == "organista") {
+                l.addView(naglowek("Transpozycja"))
+                l.addView(LinearLayout(this).apply {
+                    gravity = Gravity.CENTER_VERTICAL
+                    addView(przycisk("♭ −", "tonalny") { zmienTranspozycje(-1) })
+                    addView(tekst(MusicXml.opis(transpozycja), MR.style.TextAppearance_Material3_BodyLarge).apply { gravity = Gravity.CENTER }, LinearLayout.LayoutParams(0, -2, 1f))
+                    addView(przycisk("+ ♯", "tonalny") { zmienTranspozycje(1) })
+                })
+            }
             l.addView(naglowek("Nuty"))
             l.addView(MaterialSwitch(this).apply {
-                text = "Sama melodia z akordami i zwrotkami"; isChecked = melodia
-                setOnCheckedChangeListener { _, c -> melodia = c; prefs.edit().putBoolean("melodia", c).apply(); przerysuj() }
+                text = "Jedna linia (melodia ze zwrotkami)"; isChecked = widok == "linia"
+                setOnCheckedChangeListener { _, c -> if ((widok == "linia") != c) ustawWidok(if (c) "linia" else "calosc") }
+            })
+            if (tryb == "organista") l.addView(MaterialSwitch(this).apply {
+                text = "Akordy – ułóż z czterogłosu, gdy ich nie ma"; isChecked = akordyAuto
+                setOnCheckedChangeListener { _, c -> if (akordyAuto != c) { akordyAuto = c; prefs.edit().putBoolean("akordy_auto", c).apply(); budujPasek(); przerysuj() } }
             })
             l.addView(MaterialSwitch(this).apply {
                 text = "Polskie nazwy akordów (H, B)"; isChecked = Ustawienia.polskieAkordy(context)
@@ -445,8 +533,8 @@ class ProbaActivity : BazaActivity() {
         }
         l.addView(naglowek("Brzmienie"))
         l.addView(przycisk("🎼  " + opisBrzmienia(), "obrys") { wybierzBrzmienie() })
-        l.addView(przycisk("🎤  Mój głos: " + if (brzmienieMoje < 0) "to samo" else nazwaBrzm(brzmienieMoje), "obrys") { wybierzBrzmienieMoje() })
-        l.addView(tekst("Brzmienia wbudowane w telefon (General MIDI).", MR.style.TextAppearance_Material3_BodySmall, MR.attr.colorOnSurfaceVariant))
+        if (tryb == "chorzysta")
+            l.addView(przycisk("🎤  Mój głos: " + if (brzmienieMoje < 0) "to samo" else nazwaBrzm(brzmienieMoje), "obrys") { wybierzBrzmienieMoje() })
         l.addView(naglowek("Tempo: ${(tempo * 100).toInt()}%").also { tempoT = it })
         l.addView(Slider(this).apply {
             valueFrom = 50f; valueTo = 150f; stepSize = 5f; value = (tempo * 100).toFloat()
@@ -456,6 +544,15 @@ class ProbaActivity : BazaActivity() {
         l.addView(MaterialSwitch(this).apply {
             text = "Metronom (perkusja)"; isChecked = metronom
             setOnCheckedChangeListener { _, c -> metronom = c; prefs.edit().putBoolean("metronom", c).apply(); zastosujZaraz() }
+        })
+        l.addView(naglowek("Wielkość przycisków: ${(ui * 100).toInt()}%"))
+        l.addView(Slider(this).apply {
+            valueFrom = 80f; valueTo = 150f; stepSize = 10f; value = (ui * 100).toInt().coerceIn(80, 150).toFloat()
+            contentDescription = "Wielkość przycisków w procentach"
+            addOnSliderTouchListener(object : Slider.OnSliderTouchListener {
+                override fun onStartTrackingTouch(sl: Slider) {}
+                override fun onStopTrackingTouch(sl: Slider) { prefs.edit().putFloat("ui", sl.value / 100f).apply(); recreate() }
+            })
         })
     }
 
@@ -488,7 +585,7 @@ class ProbaActivity : BazaActivity() {
     private fun zmienTranspozycje(d: Int) {
         transpozycja = (transpozycja + d).coerceIn(-6, 6)
         prefs.edit().putInt("t:$klucz", transpozycja).apply()
-        budujUstawienia()
+        budujUstawienia(); budujPasek()
         przerysuj()
     }
 
@@ -515,7 +612,7 @@ class ProbaActivity : BazaActivity() {
         val zestaw = if (brzmienie.startsWith("z:")) Midi.ZESTAWY.getOrNull(brzmienie.drop(2).toIntOrNull() ?: -1)?.second else null
         val naGlos = HashMap<Int, Int>()
         if (zestaw != null) melodyczne().forEach { g ->
-            naGlos[g.nr] = when (rodzaj(g)) { "S" -> zestaw[0]; "A" -> zestaw[1]; "T" -> zestaw[2]; "B" -> zestaw[3]; else -> zestaw[0] }
+            naGlos[g.nr] = when (rodzaj(g)) { "S" -> zestaw[0]; "A" -> zestaw[1]; "T" -> zestaw[2]; "B" -> zestaw[3]; "K" -> zestaw.getOrElse(4) { 19 }; else -> zestaw[0] }
         }
         return Midi.Ustaw(
             glosnosc = HashMap(glosnosc),

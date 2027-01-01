@@ -62,6 +62,21 @@ class Midi private constructor(val format: Int, val division: Int, private val t
         return wynik
     }
 
+    /** Czy akordy tego głosu to głównie dwudźwięki (dwa głosy śpiewane na pięciolinii), a nie akompaniament. */
+    fun dwudzwieki(g: Glos): Boolean {
+        val grupy = HashMap<Long, Int>()
+        var t = 0L
+        for (e in tracks[g.sciezka]) {
+            t += e.delta
+            val st = e.b[0].toInt() and 0xFF
+            if (st == (0x90 or g.kanal) && e.b.size >= 3 && e.b[2] != 0.toByte()) grupy[t] = (grupy[t] ?: 0) + 1
+        }
+        val akordy = grupy.values.filter { it >= 2 }
+        return akordy.isNotEmpty() && akordy.count { it == 2 }.toDouble() / akordy.size >= 0.7
+    }
+
+    private fun dzielic(g: Glos, prog: Double) = g.kanal != 9 && akordy(g) > prog && dwudzwieki(g)   // o podziale decyduje treść: dwudźwięki – głosy, pełne akordy – akompaniament
+
     /** Ile wejść nut tego głosu to akordy (dwa głosy na jednej pięciolinii) – 0…1. */
     fun akordy(g: Glos): Double {
         val grupy = HashMap<Long, Int>()
@@ -76,7 +91,7 @@ class Midi private constructor(val format: Int, val division: Int, private val t
 
     /** Czy warto rozdzielić głosy: któryś głos ma dużo akordów, a głosów melodycznych jest mniej niż 4. */
     fun doRozdzielenia(): Boolean =
-        glosy.count { it.kanal != 9 } < 4 && glosy.any { it.kanal != 9 && akordy(it) > 0.3 }
+        glosy.count { it.kanal != 9 && it.rodzaj != "K" } < 4 && glosy.any { dzielic(it, 0.3) }
 
     /**
      * Głosy zapisane po dwa na pięciolinii rozdzielone na górny i dolny (nowe ścieżki). W akordzie najwyższa nuta
@@ -87,7 +102,7 @@ class Midi private constructor(val format: Int, val division: Int, private val t
         val wynik = ArrayList<MutableList<Abs>>()
         val melodyczne = ArrayList<Int>()                  // indeksy ścieżek wyniku z nutami (do nazw)
         tracks.forEachIndexed { ti, t ->
-            val dzielone = glosy.filter { it.sciezka == ti && it.kanal != 9 && akordy(it) > prog }.map { it.kanal }.toSet()
+            val dzielone = glosy.filter { it.sciezka == ti && dzielic(it, prog) }.map { it.kanal }.toSet()
             val zwykle = glosy.filter { it.sciezka == ti && it.kanal != 9 && it.kanal !in dzielone }
             val baza = ArrayList<Abs>()
             val gora = HashMap<Int, MutableList<Abs>>(); val dol = HashMap<Int, MutableList<Abs>>()
@@ -259,7 +274,7 @@ class Midi private constructor(val format: Int, val division: Int, private val t
 
     companion object {
         const val LIMIT = 8 * 1024 * 1024
-        val NAZWY = mapOf("S" to "Sopran", "A" to "Alt", "T" to "Tenor", "B" to "Bas")
+        val NAZWY = mapOf("S" to "Sopran", "A" to "Alt", "T" to "Tenor", "B" to "Bas", "K" to "Akompaniament")
 
         /** Brzmienia General MIDI (numer programu od 0) – wbudowane w telefon. */
         val BRZMIENIA = listOf(
@@ -268,17 +283,18 @@ class Midi private constructor(val format: Int, val division: Int, private val t
             "Klarnet" to 71, "Waltornia" to 60, "Trąbka" to 56, "Puzon" to 57, "Tuba" to 58, "Kontrabas" to 43,
         )
 
-        /** Podstawowe zestawy brzmień: nazwa → brzmienie dla S, A, T, B (i pozostałych głosów: ostatnie). */
+        /** Podstawowe zestawy brzmień: nazwa → brzmienie dla S, A, T, B i akompaniamentu (K). */
         val ZESTAWY = listOf(
-            "Chór „aaa”" to listOf(52, 52, 52, 52),
-            "Flet, puzon i kontrabas" to listOf(73, 73, 57, 43),
-            "Organy kościelne" to listOf(19, 19, 19, 19),
-            "Fortepian" to listOf(0, 0, 0, 0),
+            "Chór „aaa” + organy" to listOf(52, 52, 52, 52, 19),
+            "Flet, puzon i kontrabas + organy" to listOf(73, 73, 57, 43, 19),
+            "Organy kościelne" to listOf(19, 19, 19, 19, 19),
+            "Fortepian" to listOf(0, 0, 0, 0, 0),
         )
 
         fun rodzajZNazwy(n: String): String {
             val f = Szukaj.fold(n).trim()
             return when {
+                Regex("(organ|organy|piano|fortepian|akomp|accomp|keyboard|klawisz|harmonium|fisharmon|^pf\\b|^org\\b)").containsMatchIn(f) -> "K"
                 Regex("^(s|s\\d|sopr|sopran|soprano|soprani|cantus|discant)").containsMatchIn(f) -> "S"
                 Regex("^(a|a\\d|alt|alto|alti|contralto)\\b").containsMatchIn(f) -> "A"
                 Regex("^(t|t\\d|ten|tenor|tenore|tenori)\\b").containsMatchIn(f) -> "T"
