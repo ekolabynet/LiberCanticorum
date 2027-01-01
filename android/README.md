@@ -8,6 +8,18 @@ i nauki. Działa bez internetu.
 Kolejne wersje z GitHuba instalują się na poprzednią bez odinstalowywania (od budowania ze stałym kluczem, styczeń 2027).
 Odcisk klucza jest w podsumowaniu każdego budowania w zakładce Actions.
 
+## Wersja 0.12.0: ekran startowy z miniaturami, utwór otwiera nuty, poprawki dodawania do występu
+
+- **Ekran startowy – przewijane sekcje z miniaturami** (jak w aplikacji MuseScore): **ostatnio otwierane utwory**
+  (miniatura – pierwsza strona nut PDF), **najbliższe występy** (data na karcie), **liturgia dnia** (teksty dnia
+  z najbliższego występu: psalm, aklamacja…), **zestawy** (ułożone w telefonie i minione). Nad nimi – Utwory i Kalendarz.
+- **Dotknięcie utworu otwiera okno nut** (z listy Utworów i z ekranu startowego); bez MusicXML i MIDI – okno pieśni.
+- **Nuty PDF w oknie nut:** „Przewijaj i powiększaj w przeglądarce PDF” (i dotknięcie strony) – otwiera PDF w innej
+  aplikacji; także w menu.
+- **Dodawanie do występu – poprawki:** w oknie zmiany występu „➕ Pieśń” szuka we **wszystkich paczkach** w telefonie
+  (wcześniej tylko w bazie i pobranych – pieśni z paczek występów i zwykłych paczek były niewidoczne); w oknie nut
+  jest teraz „Dodaj do występu…”.
+
 ## Wersja 0.11.0: kategorie, nuty zestawu bez strony „Występ”, import do występu
 
 - **Utwory – grupowanie do wyboru** (menu „Grupuj według…”): **Kategorie** (domyślnie; zwijane drzewo: Części stałe,

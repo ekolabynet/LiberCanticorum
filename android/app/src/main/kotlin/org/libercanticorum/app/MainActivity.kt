@@ -80,47 +80,126 @@ class MainActivity : BazaActivity() {
                 contentDescription = "$t: $opis"
             }
             val l = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                gravity = android.view.Gravity.CENTER_HORIZONTAL
-                setPadding(dp(context, 12), dp(context, 22), dp(context, 12), dp(context, 20))
+                gravity = android.view.Gravity.CENTER_VERTICAL
+                setPadding(dp(context, 14), dp(context, 14), dp(context, 12), dp(context, 14))
             }
             l.addView(android.widget.ImageView(this).apply {
                 setImageResource(ikona)
                 imageTintList = android.content.res.ColorStateList.valueOf(kolor(MR.attr.colorPrimary))
-            }, LinearLayout.LayoutParams(dp(this, 40), dp(this, 40)))
-            l.addView(tekst(t, MR.style.TextAppearance_Material3_TitleLarge).apply { gravity = android.view.Gravity.CENTER; setPadding(0, dp(context, 10), 0, 0) })
-            l.addView(tekst(opis, MR.style.TextAppearance_Material3_BodySmall, MR.attr.colorOnSurfaceVariant).apply { gravity = android.view.Gravity.CENTER })
+            }, LinearLayout.LayoutParams(dp(this, 28), dp(this, 28)).apply { marginEnd = dp(this@MainActivity, 12) })
+            l.addView(LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                addView(tekst(t, MR.style.TextAppearance_Material3_TitleMedium))
+                addView(tekst(opis, MR.style.TextAppearance_Material3_BodySmall, MR.attr.colorOnSurfaceVariant))
+            })
             card.addView(l)
-            g.addView(card, LinearLayout.LayoutParams(0, -2, 1f).apply { setMargins(dp(this@MainActivity, 6), dp(this@MainActivity, 6), dp(this@MainActivity, 6), dp(this@MainActivity, 6)) })
+            g.addView(card, LinearLayout.LayoutParams(0, -2, 1f).apply { setMargins(dp(this@MainActivity, 4), dp(this@MainActivity, 4), dp(this@MainActivity, 4), dp(this@MainActivity, 4)) })
         }
-        dzial(R.drawable.fa_music, "Utwory", "baza · teksty · nuty · pobrane") { szukaj("teksty") }
-        dzial(R.drawable.fa_calendar_days, "Kalendarz", "terminy · zestawy · występy") { startActivity(Intent(this, KalendarzActivity::class.java)) }
+        dzial(R.drawable.fa_music, "Utwory", "baza, teksty, nuty") { szukaj("teksty") }
+        dzial(R.drawable.fa_calendar_days, "Kalendarz", "terminy, zestawy") { startActivity(Intent(this, KalendarzActivity::class.java)) }
         return g
     }
 
-    /** Skróty: najbliższy występ (zestaw, nuty) i ostatnio otwarta pieśń. */
+    // ---------- sekcje z miniaturami (jak w aplikacji MuseScore) ----------
+
+    private fun sekcja(tytul: String, wiecej: (() -> Unit)?, elementy: List<View>, pusto: String? = null) {
+        if (elementy.isEmpty() && pusto == null) return
+        skroty.addView(LinearLayout(this).apply {
+            gravity = android.view.Gravity.CENTER_VERTICAL
+            setPadding(dp(context, 4), dp(context, 14), dp(context, 4), dp(context, 4))
+            addView(tekst(tytul, MR.style.TextAppearance_Material3_TitleMedium), LinearLayout.LayoutParams(0, -2, 1f))
+            if (wiecej != null) addView(przycisk("Wszystkie", "tekst") { wiecej() })
+        })
+        if (elementy.isEmpty()) { skroty.addView(tekst(pusto!!, MR.style.TextAppearance_Material3_BodySmall, MR.attr.colorOnSurfaceVariant).apply { setPadding(dp(context, 4), 0, dp(context, 4), 0) }); return }
+        skroty.addView(android.widget.HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            addView(LinearLayout(context).apply { elementy.forEach { addView(it) } })
+        })
+    }
+
+    /** Karta-miniatura: obrazek (albo ikona), tytuł, podpis. */
+    private fun miniatura(tytul: String, podpis: String, ikona: Int, akcja: () -> Unit, obraz: ((android.widget.ImageView) -> Unit)? = null,
+                          naIkonie: String? = null): View {
+        val szer = dp(this, 124)
+        val card = MaterialCardView(this, null, MR.attr.materialCardViewElevatedStyle).apply {
+            isClickable = true; isFocusable = true; setOnClickListener { akcja() }
+            contentDescription = "$tytul. $podpis"
+        }
+        val l = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val ramka = android.widget.FrameLayout(this).apply { setBackgroundColor(kolor(MR.attr.colorSurfaceContainerHighest)) }
+        val img = android.widget.ImageView(this).apply {
+            setImageResource(ikona); scaleType = android.widget.ImageView.ScaleType.CENTER_INSIDE
+            imageTintList = android.content.res.ColorStateList.valueOf(kolor(MR.attr.colorPrimary))
+            setPadding(dp(context, 34), dp(context, 34), dp(context, 34), dp(context, 34))
+        }
+        ramka.addView(img, android.widget.FrameLayout.LayoutParams(-1, -1))
+        if (naIkonie != null) ramka.addView(tekst(naIkonie, MR.style.TextAppearance_Material3_HeadlineMedium, MR.attr.colorOnSurface).apply { gravity = android.view.Gravity.CENTER },
+            android.widget.FrameLayout.LayoutParams(-1, -1))
+        l.addView(ramka, LinearLayout.LayoutParams(szer, dp(this, 150)))
+        l.addView(tekst(tytul, MR.style.TextAppearance_Material3_LabelLarge).apply { maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END; setPadding(dp(context, 8), dp(context, 6), dp(context, 8), 0) },
+            LinearLayout.LayoutParams(szer, -2))
+        l.addView(tekst(podpis, MR.style.TextAppearance_Material3_LabelSmall, MR.attr.colorOnSurfaceVariant).apply { maxLines = 2; setPadding(dp(context, 8), 0, dp(context, 8), dp(context, 8)) },
+            LinearLayout.LayoutParams(szer, -2))
+        card.addView(l)
+        obraz?.invoke(img)
+        return android.widget.FrameLayout(this).apply {
+            setPadding(dp(context, 4), dp(context, 4), dp(context, 4), dp(context, 4))
+            addView(card)
+        }
+    }
+
+    private val miesiace = listOf("sty", "lut", "mar", "kwi", "maj", "cze", "lip", "sie", "wrz", "paź", "lis", "gru")
+    private fun dzienMies(data: String) = runCatching { java.time.LocalDate.parse(data).let { "${it.dayOfMonth}\n${miesiace[it.monthValue - 1]}" } }.getOrNull()
+
+    /** Sekcje: ostatnio otwierane utwory, najbliższe występy, liturgia dnia, zestawy. */
     private fun odswiezSkroty() {
         skroty.removeAllViews()
-        val w = runCatching { KalendarzActivity.wystepy(bib, this) }.getOrDefault(emptyList())
-        val najbl = w.firstOrNull { !it.minal }
-        if (najbl != null) {
-            skroty.addView(naglowek("Najbliższy występ"))
-            val k = karta(najbl.nazwa, listOf(najbl.opis, "${najbl.piesni} pieśni").filter { it.isNotBlank() }.joinToString(" · "))
-            k.setOnClickListener { startActivity(Intent(this, ZestawActivity::class.java).putExtra("paczka", najbl.plik.absolutePath).putExtra("zestaw", najbl.zestaw)) }
-            skroty.addView(k)
-            skroty.addView(przycisk("▶  Nuty na występ", "tonalny") {
-                ProbaActivity.odPoczatku(this, najbl.plik, najbl.zestaw)
+        // utwory
+        val ost = Ostatnie.lista(this)
+        sekcja("Ostatnio otwierane utwory", { szukaj("teksty") }, ost.map { o ->
+            miniatura(o.tytul, "nuty", R.drawable.fa_music, { ProbaActivity.piesn(this, File(o.paczka), o.piesn) }, { img ->
+                Thread {
+                    val b = Ostatnie.miniatura(this, File(o.paczka), o.piesn, dp(this, 124))
+                    if (b != null) runOnUiThread { img.imageTintList = null; img.setPadding(0, 0, 0, 0); img.scaleType = android.widget.ImageView.ScaleType.CENTER_CROP; img.setImageBitmap(b) }
+                }.start()
             })
+        }, "Otwarte pieśni pojawią się tutaj.")
+        // występy
+        val w = runCatching { KalendarzActivity.wystepy(bib, this) }.getOrDefault(emptyList())
+        val nadchodzace = w.filter { !it.minal }.take(10)
+        sekcja("Najbliższe występy", { startActivity(Intent(this, KalendarzActivity::class.java)) }, nadchodzace.map { x ->
+            miniatura(x.nazwa, listOf(x.opis, "${x.piesni} pieśni").filter { it.isNotBlank() }.joinToString(" · "), R.drawable.fa_calendar_days,
+                { startActivity(Intent(this, ZestawActivity::class.java).putExtra("paczka", x.plik.absolutePath).putExtra("zestaw", x.zestaw)) },
+                naIkonie = dzienMies(x.data))
+        }, "Występy z datą pojawią się tutaj – z paczki z komputera albo „➕ Nowy występ” w Kalendarzu.")
+        // liturgia dnia: teksty dnia z najbliższego występu (psalm, aklamacja…)
+        val teksty = ArrayList<View>()
+        nadchodzace.firstOrNull()?.let { x ->
+            runCatching {
+                Paczka(x.plik).use { p ->
+                    p.zestawy.getOrNull(x.zestaw)?.pozycje?.forEachIndexed { i, poz ->
+                        val d = poz.dzien ?: return@forEachIndexed
+                        val nazwa = d.tytul.ifBlank { d.rodzaj.replaceFirstChar { it.uppercase() } }
+                        val piesnIdx = poz.piesn
+                        teksty += miniatura(nazwa, listOf(d.sigla, d.refren.lineSequence().firstOrNull().orEmpty()).filter { it.isNotBlank() }.joinToString(" · "),
+                            R.drawable.fa_file_lines, {
+                                if (piesnIdx != null) startActivity(Intent(this, PiesnActivity::class.java).putExtra("paczka", x.plik.absolutePath)
+                                    .putExtra("piesn", piesnIdx).putExtra("zestaw", x.zestaw).putExtra("poz", i))
+                                else startActivity(Intent(this, ZestawActivity::class.java).putExtra("paczka", x.plik.absolutePath).putExtra("zestaw", x.zestaw))
+                            })
+                    }
+                }
+            }
         }
-        val sp = getSharedPreferences("start", MODE_PRIVATE)
-        val ost = sp.getString("tytul", null)
-        val plik = sp.getString("paczka", null)?.let { File(it) }
-        if (ost != null && plik != null && plik.exists()) {
-            skroty.addView(naglowek("Ostatnio otwarta pieśń"))
-            val k = karta(ost, "dotknij – okno pieśni")
-            k.setOnClickListener { startActivity(Intent(this, PiesnActivity::class.java).putExtra("paczka", plik.absolutePath).putExtra("piesn", sp.getInt("piesn", 0))) }
-            skroty.addView(k)
-        }
+        sekcja("Liturgia dnia" + (nadchodzace.firstOrNull()?.let { " – ${it.nazwa}" } ?: ""), null, teksty,
+            "Teksty dnia (psalm, aklamacja) przychodzą z zestawem z komputera – pojawią się tu dla najbliższego występu.")
+        // zestawy: ułożone w telefonie i minione
+        val zestawy = w.filter { it.plik.name.startsWith("moj-wystep-") } + w.filter { it.minal && !it.plik.name.startsWith("moj-wystep-") }.takeLast(8).reversed()
+        sekcja("Zestawy", { startActivity(Intent(this, KalendarzActivity::class.java)) }, zestawy.distinctBy { it.plik.path + it.zestaw }.map { x ->
+            miniatura(x.nazwa, (if (x.plik.name.startsWith("moj-wystep-")) "z telefonu · " else "") + x.opis.ifBlank { "${x.piesni} pieśni" },
+                R.drawable.fa_file_lines, { startActivity(Intent(this, ZestawActivity::class.java).putExtra("paczka", x.plik.absolutePath).putExtra("zestaw", x.zestaw)) },
+                naIkonie = dzienMies(x.data))
+        })
     }
 
     private fun wkrotce(t: String, opis: String) =

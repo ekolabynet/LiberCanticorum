@@ -61,8 +61,7 @@ class PiesnActivity : BazaActivity() {
         piesn = paczka.songs.getOrNull(intent.getIntExtra("piesn", -1)) ?: return toastFinish("Brak pieśni w paczce.")
         val zi = intent.getIntExtra("zestaw", -1)
         poz = paczka.zestawy.getOrNull(zi)?.pozycje?.getOrNull(intent.getIntExtra("poz", -1))
-        getSharedPreferences("start", MODE_PRIVATE).edit().putString("paczka", paczka.file.absolutePath)
-            .putInt("piesn", piesn.index).putString("tytul", piesn.title).apply()
+        Ostatnie.dodaj(this, paczka.file, piesn.index, piesn.title)
         title = piesn.title
         supportActionBar?.subtitle = listOfNotNull(poz?.czesc?.ifBlank { null }, piesn.zrodlo.ifBlank { null }).joinToString(" · ")
 
@@ -92,7 +91,7 @@ class PiesnActivity : BazaActivity() {
         naglowek("Nuty")
         xmle.forEach { (nazwa, ref) ->
             przycisk("🎼  Nuty z akordami i zwrotkami" + if (xmle.size > 1) " – $nazwa" else "", "wypelniony") { _ ->
-                ProbaActivity.nuty(this, paczka, nazwa, ref, piesn.title)
+                ProbaActivity.nuty(this, paczka, nazwa, ref, piesn.title, piesn.index)
             }
         }
         if (nuty.isEmpty() && xmle.isEmpty()) l.addView(tekst("W paczce nie ma nut tej pieśni.", MR.style.TextAppearance_Material3_BodyLarge, MR.attr.colorOnSurfaceVariant))
@@ -114,7 +113,7 @@ class PiesnActivity : BazaActivity() {
             nagrania.forEach { (nazwa, ref) -> przycisk("▶  🎧 $nazwa") { b -> graj(b, paczka, ref, nazwa) } }
             if (xmle.isNotEmpty()) {                    // są nuty MusicXML – próba na nutach z kursorem
                 val (xn, xr) = xmle.first()
-                przycisk("🎚  Próba – nauka głosów na nutach", "wypelniony") { _ -> ProbaActivity.nuty(this, paczka, xn, xr, piesn.title) }
+                przycisk("🎚  Próba – nauka głosów na nutach", "wypelniony") { _ -> ProbaActivity.nuty(this, paczka, xn, xr, piesn.title, piesn.index) }
             } else midi.forEach { (nazwa, ref) ->
                 przycisk("🎚  Próba – nauka głosów" + if (midi.size > 1) " ($nazwa)" else "", "wypelniony") { _ ->
                     ProbaActivity.zPaczki(this, paczka, ref, nazwa, piesn.title, piesn.index)
@@ -133,7 +132,7 @@ class PiesnActivity : BazaActivity() {
                     startActivity(Intent(this, WystepActivity::class.java).putExtra("paczka", m.file.absolutePath).putExtra("piesn", ms.index))
                 }
                 ms.musicxml().forEach { (nazwa, ref) ->
-                    przycisk("🎼  Nuty z akordami – $nazwa", "wypelniony") { _ -> ProbaActivity.nuty(this, m, nazwa, ref, piesn.title) }
+                    przycisk("🎼  Nuty z akordami – $nazwa", "wypelniony") { _ -> ProbaActivity.nuty(this, m, nazwa, ref, piesn.title, ms.index) }
                 }
                 ms.midi().forEach { (nazwa, ref) ->
                     przycisk("▶  🎹 $nazwa") { b -> graj(b, m, ref, nazwa) }

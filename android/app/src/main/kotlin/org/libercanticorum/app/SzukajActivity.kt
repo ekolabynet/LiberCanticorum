@@ -152,7 +152,7 @@ class SzukajActivity : BazaActivity() {
                     prefs.edit().putStringSet("zwiniete", HashSet(zwiniete)).apply()
                     szukaj(zapytanie)
                 }
-                is Wiersz.Utwor -> startActivity(Intent(this, PiesnActivity::class.java).putExtra("paczka", w.p.file.absolutePath).putExtra("piesn", w.s.index))
+                is Wiersz.Utwor -> ProbaActivity.piesn(this, w.p.file, w.s.index)      // okno nut (bez nut – okno pieśni)
                 null -> {}
             }
         }

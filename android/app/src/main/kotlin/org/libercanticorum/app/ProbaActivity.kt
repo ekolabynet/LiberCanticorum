@@ -140,6 +140,7 @@ class ProbaActivity : BazaActivity() {
             toastFinish("Nie udało się otworzyć: ${e.message}"); return
         }
 
+        intent.getStringExtra("paczka")?.let { p -> intent.getIntExtra("piesn", -1).takeIf { it >= 0 }?.let { Ostatnie.dodaj(this, File(p), it, tytul.ifBlank { nazwa }) } }
         moj = prefs.getString("moj", "") ?: ""
         brzmienie = prefs.getString("brzmienie_kod", "") ?: ""
         brzmienieMoje = prefs.getInt("brzmienie_moje", -1)
@@ -179,7 +180,10 @@ class ProbaActivity : BazaActivity() {
             }
             l.addView(akordyT)
             val pdf = pdfPiesni()
-            if (pdf != null) nutyPdf(l, pdf)          // nuty PDF tej pieśni – na środku (bez kursora)
+            if (pdf != null) {                           // nuty PDF tej pieśni – na środku (bez kursora)
+                l.addView(przycisk("📄  Przewijaj i powiększaj w przeglądarce PDF", "tekst") { pdfWInnej() })
+                nutyPdf(l, pdf)
+            }
             else {
                 glownaGlosy = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(context, 16), dp(context, 16), dp(context, 16), dp(context, 16)) }
                 l.addView(glownaGlosy)
@@ -271,7 +275,7 @@ class ProbaActivity : BazaActivity() {
         if (idx < 0) return null
         return runCatching {
             Paczka(File(intent.getStringExtra("paczka") ?: "")).use { p ->
-                p.songs.firstOrNull { it.index == idx }?.nuty()?.firstOrNull()?.let { (_, ref) -> Biblioteka(this).plik(p, ref, "pdf") }
+                p.songs.firstOrNull { it.index == idx }?.nuty()?.firstOrNull()?.let { nr -> pdfRef = nr; Biblioteka(this).plik(p, nr.second, "pdf") }
             }
         }.getOrNull()
     }
@@ -293,7 +297,8 @@ class ProbaActivity : BazaActivity() {
                             runOnUiThread {
                                 if (!isDestroyed) l.addView(ImageView(this).apply {
                                     setImageBitmap(bmp); adjustViewBounds = true
-                                    contentDescription = "Nuty, strona ${i + 1}"
+                                    contentDescription = "Nuty, strona ${i + 1} – dotknij, aby otworzyć w przeglądarce PDF"
+                                    setOnClickListener { pdfWInnej() }
                                 }, LinearLayout.LayoutParams(-1, -2))
                             }
                         }
@@ -860,6 +865,8 @@ class ProbaActivity : BazaActivity() {
         menu.add(0, 1, 2, "Głosy")
         menu.add(0, 2, 3, "Ustawienia")
         menu.add(0, 13, 4, "Okno pieśni (tekst, pliki)")
+        menu.add(0, 14, 5, "Dodaj do występu…")
+        if (!xmlTryb && pdfRef != null) menu.add(0, 15, 6, "Nuty PDF w innej aplikacji")
         return true
     }
 
@@ -869,15 +876,29 @@ class ProbaActivity : BazaActivity() {
         11 -> { sasiednia(this, -1); true }
         12 -> { sasiednia(this, 1); true }
         13 -> { otworzOknoPiesni(); true }
+        14 -> { indeksPiesni()?.let { DoWystepu.piesn(this, File(intent.getStringExtra("paczka")!!), it, title.toString()) }; true }
+        15 -> { pdfWInnej(); true }
         else -> super.onOptionsItemSelected(item)
     }
 
-    private fun otworzOknoPiesni() {
-        val plik = intent.getStringExtra("paczka") ?: return
-        val idx = intent.getIntExtra("piesn", -1).takeIf { it >= 0 } ?: runCatching {
+    private fun indeksPiesni(): Int? {
+        val plik = intent.getStringExtra("paczka") ?: return null
+        return intent.getIntExtra("piesn", -1).takeIf { it >= 0 } ?: runCatching {
             Paczka(File(plik)).use { p -> p.songs.firstOrNull { s -> s.zalaczniki.any { it.ref.plik == intent.getStringExtra("ref") || it.xml?.plik == intent.getStringExtra("ref") } }?.index }
-        }.getOrNull() ?: return Toast.makeText(this, "Nie znaleziono pieśni.", Toast.LENGTH_SHORT).show()
-        startActivity(Intent(this, PiesnActivity::class.java).putExtra("paczka", plik).putExtra("piesn", idx))
+        }.getOrNull().also { if (it == null) Toast.makeText(this, "Nie znaleziono pieśni.", Toast.LENGTH_SHORT).show() }
+    }
+
+    private fun otworzOknoPiesni() {
+        val idx = indeksPiesni() ?: return
+        startActivity(Intent(this, PiesnActivity::class.java).putExtra("paczka", intent.getStringExtra("paczka")).putExtra("piesn", idx))
+    }
+
+    /** Nuty PDF tej pieśni w zewnętrznej przeglądarce PDF (przewijanie, powiększanie, zakładki). */
+    private var pdfRef: Pair<String, Ref>? = null
+    private fun pdfWInnej() {
+        val (nazwa, ref) = pdfRef ?: return
+        runCatching { Paczka(File(intent.getStringExtra("paczka") ?: return)).use { p -> otworzW(p, ref, nazwa) } }
+            .onFailure { e -> Toast.makeText(this, "Nie udało się otworzyć PDF: ${e.message}", Toast.LENGTH_LONG).show() }
     }
 
     override fun onPause() {
@@ -905,7 +926,7 @@ class ProbaActivity : BazaActivity() {
                 val x = s.musicxml().firstOrNull(); val m = s.midi().firstOrNull()
                 val it = when {
                     x != null -> Intent(ctx, ProbaActivity::class.java).putExtra("typ", "xml").putExtra("ref", x.second.plik)
-                        .putExtra("sha", x.second.sha256).putExtra("rozmiar", x.second.rozmiar).putExtra("nazwa", x.first)
+                        .putExtra("sha", x.second.sha256).putExtra("rozmiar", x.second.rozmiar).putExtra("nazwa", x.first).putExtra("piesn", s.index)
                     m != null -> Intent(ctx, ProbaActivity::class.java).putExtra("typ", "midi").putExtra("ref", m.second.plik)
                         .putExtra("sha", m.second.sha256).putExtra("rozmiar", m.second.rozmiar).putExtra("nazwa", m.first).putExtra("piesn", s.index)
                     else -> Intent(ctx, PiesnActivity::class.java).putExtra("piesn", s.index).putExtra("zestaw", zi).putExtra("poz", i)
@@ -935,9 +956,27 @@ class ProbaActivity : BazaActivity() {
         }
 
         /** Nuty z MusicXML (z odtwarzaniem, głosami i kursorem). */
-        fun nuty(ctx: Context, p: Paczka, nazwa: String, ref: Ref, tytul: String) = ctx.startActivity(
+        fun nuty(ctx: Context, p: Paczka, nazwa: String, ref: Ref, tytul: String, piesn: Int = -1) = ctx.startActivity(
             Intent(ctx, ProbaActivity::class.java).putExtra("typ", "xml").putExtra("paczka", p.file.absolutePath).putExtra("ref", ref.plik)
-                .putExtra("sha", ref.sha256).putExtra("rozmiar", ref.rozmiar).putExtra("nazwa", nazwa).putExtra("tytul", tytul))
+                .putExtra("sha", ref.sha256).putExtra("rozmiar", ref.rozmiar).putExtra("nazwa", nazwa).putExtra("tytul", tytul).putExtra("piesn", piesn))
+
+        /** Pieśń w oknie nut: MusicXML, a gdy go nie ma – MIDI z nutami PDF; bez nich – okno pieśni. */
+        fun piesn(ctx: Context, plik: File, idx: Int) {
+            runCatching {
+                Paczka(plik).use { p ->
+                    val s = p.songs.getOrNull(idx) ?: return
+                    val x = s.musicxml().firstOrNull(); val m = s.midi().firstOrNull()
+                    val it = when {
+                        x != null -> Intent(ctx, ProbaActivity::class.java).putExtra("typ", "xml").putExtra("ref", x.second.plik)
+                            .putExtra("sha", x.second.sha256).putExtra("rozmiar", x.second.rozmiar).putExtra("nazwa", x.first)
+                        m != null -> Intent(ctx, ProbaActivity::class.java).putExtra("typ", "midi").putExtra("ref", m.second.plik)
+                            .putExtra("sha", m.second.sha256).putExtra("rozmiar", m.second.rozmiar).putExtra("nazwa", m.first)
+                        else -> Intent(ctx, PiesnActivity::class.java)
+                    }
+                    ctx.startActivity(it.putExtra("paczka", plik.absolutePath).putExtra("piesn", idx).putExtra("tytul", s.title))
+                }
+            }.onFailure { e -> Toast.makeText(ctx, "Nie udało się otworzyć: ${e.message}", Toast.LENGTH_LONG).show() }
+        }
 
         /** Próba z samego pliku MIDI. */
         fun zPaczki(ctx: Context, p: Paczka, ref: Ref, nazwa: String, tytul: String, piesn: Int = -1) = ctx.startActivity(

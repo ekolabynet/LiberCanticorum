@@ -137,7 +137,9 @@ class EdycjaActivity : BazaActivity() {
     /** Pieśń z bazy w telefonie (i pobranych): wyszukiwanie po tytule i słowach. */
     private fun dodajPiesn(gdzie: Int) {
         val bib = Biblioteka(this)
-        val pliki = listOfNotNull(bib.baza(), bib.moje.takeIf { it.exists() }).distinct()
+        // wszystkie paczki w telefonie (baza, paczki występów, zwykłe paczki, pobrane) – bez występów z telefonu
+        val pliki = (listOfNotNull(bib.baza()) + bib.paczki() + listOfNotNull(bib.moje.takeIf { it.exists() }))
+            .distinct().filterNot { it.name.startsWith("moj-wystep-") }
         if (pliki.isEmpty()) { Toast.makeText(this, "Najpierw wczytaj bazę albo paczkę z pieśniami.", Toast.LENGTH_LONG).show(); return }
         val paczki = pliki.mapNotNull { runCatching { Paczka(it) }.getOrNull() }
         val indeksy = paczki.map { it to Szukaj.Indeks(it.songs) }
@@ -145,7 +147,8 @@ class EdycjaActivity : BazaActivity() {
         val q = com.google.android.material.textfield.TextInputEditText(pole.context).apply { setSingleLine() }
         pole.addView(q)
         val lv = android.widget.ListView(this)
-        var wyniki = indeksy.flatMap { (p, ix) -> ix.szukaj("").map { p to it } }
+        fun bezPowtorzen(l: List<Pair<Paczka, org.libercanticorum.core.Piesn>>) = l.distinctBy { Szukaj.fold(it.second.title) }   // ta sama pieśń z kilku paczek – raz
+        var wyniki = bezPowtorzen(indeksy.flatMap { (p, ix) -> ix.szukaj("").map { p to it } })
         val ad = android.widget.ArrayAdapter(this, android.R.layout.simple_list_item_1, ArrayList(wyniki.map { it.second.title }))
         lv.adapter = ad
         val l = LinearLayout(this).apply {
@@ -158,7 +161,7 @@ class EdycjaActivity : BazaActivity() {
             override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
             override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
             override fun afterTextChanged(s: android.text.Editable?) {
-                wyniki = indeksy.flatMap { (p, ix) -> ix.szukaj(s?.toString() ?: "").map { p to it } }
+                wyniki = bezPowtorzen(indeksy.flatMap { (p, ix) -> ix.szukaj(s?.toString() ?: "").map { p to it } })
                 ad.clear(); ad.addAll(wyniki.map { it.second.title })
             }
         })
