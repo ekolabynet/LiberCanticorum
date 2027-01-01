@@ -61,6 +61,8 @@ class PiesnActivity : BazaActivity() {
         piesn = paczka.songs.getOrNull(intent.getIntExtra("piesn", -1)) ?: return toastFinish("Brak pieśni w paczce.")
         val zi = intent.getIntExtra("zestaw", -1)
         poz = paczka.zestawy.getOrNull(zi)?.pozycje?.getOrNull(intent.getIntExtra("poz", -1))
+        getSharedPreferences("start", MODE_PRIVATE).edit().putString("paczka", paczka.file.absolutePath)
+            .putInt("piesn", piesn.index).putString("tytul", piesn.title).apply()
         title = piesn.title
         supportActionBar?.subtitle = listOfNotNull(poz?.czesc?.ifBlank { null }, piesn.zrodlo.ifBlank { null }).joinToString(" · ")
 

@@ -8,6 +8,16 @@ i nauki. Działa bez internetu.
 Kolejne wersje z GitHuba instalują się na poprzednią bez odinstalowywania (od budowania ze stałym kluczem, styczeń 2027).
 Odcisk klucza jest w podsumowaniu każdego budowania w zakładce Actions.
 
+## Wersja 0.10.0: ekran startowy – Utwory i Kalendarz; zwięzła lista utworów
+
+- **Ekran startowy: dwa działy** – **Utwory** (baza, teksty, nuty, pobrane) i **Kalendarz** (terminy, zestawy,
+  występy); pod nimi skróty: **najbliższy występ** (zestaw i „▶ Nuty na występ”) i **ostatnio otwarta pieśń**.
+  Otwórz paczkę, pobrane i paczki, ustawienia, O aplikacji – w menu ⋮.
+- **Utwory – zwięzła lista:** jeden wiersz na pieśń, po prawej **symbole wyposażenia** (nuty z akordami, PDF, MIDI,
+  nagrania, tekst, pobrane) z objaśnieniem pod wyszukiwaniem; **zwijane grupy według tagów** z bazy (pieśń z kilkoma
+  tagami – w kilku grupach; „Bez tagu”, „Pobrane na telefonie”). Szukanie pokazuje płaską listę wyników.
+  Menu: filtry, rozwiń / zwiń wszystkie, pobrane i paczki.
+
 ## Wersja 0.9.0: zmiana występów w telefonie – na próbie i bez komputera
 
 - **W zestawie: „✎ Zmień występ”.** Występ z paczki z komputera – telefon robi jego kopię i ją zmieniasz

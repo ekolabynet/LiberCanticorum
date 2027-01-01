@@ -33,6 +33,8 @@ class MainActivity : BazaActivity() {
 
     private val wybierz = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> if (uri != null) wczytaj(uri) }
 
+    private lateinit var skroty: LinearLayout
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         bib = Biblioteka(this)
@@ -40,11 +42,13 @@ class MainActivity : BazaActivity() {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(context, 12), dp(context, 8), dp(context, 12), dp(context, 24))
         }
-        info = tekst("", MR.style.TextAppearance_Material3_BodyMedium, MR.attr.colorOnSurfaceVariant).apply {
-            setPadding(dp(context, 8), dp(context, 4), dp(context, 8), dp(context, 8))
+        l.addView(dzialy())
+        skroty = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        l.addView(skroty)
+        info = tekst("", MR.style.TextAppearance_Material3_BodySmall, MR.attr.colorOnSurfaceVariant).apply {
+            setPadding(dp(context, 8), dp(context, 16), dp(context, 8), dp(context, 8))
         }
         l.addView(info)
-        l.addView(kafle())
         setContentView(ScrollView(this).apply { addView(l, ViewGroup.LayoutParams(-1, -2)) })
         obsluz(intent)
     }
@@ -52,13 +56,14 @@ class MainActivity : BazaActivity() {
     override fun onResume() {
         super.onResume()
         odswiezInfo()
+        odswiezSkroty()
     }
 
     private fun odswiezInfo() {
         val p = bib.paczki().filter { it != bib.moje }
         info.text = if (p.isEmpty())
             "Nie ma jeszcze żadnej paczki. Na komputerze w Liber Canticorum: Plik → „📱 Cała baza na telefon” albo " +
-                "„📱 Paczka na telefon” (występ). Plik przenieś na telefon i otwórz w tej aplikacji – albo „Otwórz paczkę”."
+                "„📱 Paczka na telefon” (występ). Plik przenieś na telefon i otwórz w tej aplikacji – albo ⋮ → „Otwórz paczkę”."
         else runCatching {
             val b = bib.baza()?.let { f -> Paczka(f).use { "${if (it.rodzaj == "baza") "Baza" else "Paczka"}: ${it.songs.size} pieśni, z ${it.created.take(10)}" } }
             val m = if (bib.moje.exists()) Paczka(bib.moje).use { " · pobrane na telefonie: ${it.songs.size}" } else ""
@@ -66,42 +71,56 @@ class MainActivity : BazaActivity() {
         }.getOrDefault("")
     }
 
-    /** Kafle: kolejność jak zakładki na komputerze; na telefonie bez tych, które wymagają komputera. */
-    private fun kafle(): View {
-        val g = GridLayout(this).apply { columnCount = 2 }
-        fun kafel(ikona: String, t: String, opis: String, akcja: () -> Unit) {
+    /** Dwa działy: Utwory (baza, teksty, nuty, pobrane) i Kalendarz (terminy, zestawy, występy). */
+    private fun dzialy(): View {
+        val g = LinearLayout(this)
+        fun dzial(ikona: Int, t: String, opis: String, akcja: () -> Unit) {
             val card = MaterialCardView(this, null, MR.attr.materialCardViewElevatedStyle).apply {
-                isClickable = true
-                isFocusable = true
-                setOnClickListener { akcja() }
+                isClickable = true; isFocusable = true; setOnClickListener { akcja() }
+                contentDescription = "$t: $opis"
             }
             val l = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
-                setPadding(dp(context, 16), dp(context, 14), dp(context, 16), dp(context, 14))
+                gravity = android.view.Gravity.CENTER_HORIZONTAL
+                setPadding(dp(context, 12), dp(context, 22), dp(context, 12), dp(context, 20))
             }
-            l.addView(tekst(ikona, MR.style.TextAppearance_Material3_HeadlineSmall))
-            l.addView(tekst(t, MR.style.TextAppearance_Material3_TitleMedium))
-            l.addView(tekst(opis, MR.style.TextAppearance_Material3_BodySmall, MR.attr.colorOnSurfaceVariant))
+            l.addView(android.widget.ImageView(this).apply {
+                setImageResource(ikona)
+                imageTintList = android.content.res.ColorStateList.valueOf(kolor(MR.attr.colorPrimary))
+            }, LinearLayout.LayoutParams(dp(this, 40), dp(this, 40)))
+            l.addView(tekst(t, MR.style.TextAppearance_Material3_TitleLarge).apply { gravity = android.view.Gravity.CENTER; setPadding(0, dp(context, 10), 0, 0) })
+            l.addView(tekst(opis, MR.style.TextAppearance_Material3_BodySmall, MR.attr.colorOnSurfaceVariant).apply { gravity = android.view.Gravity.CENTER })
             card.addView(l)
-            g.addView(card, GridLayout.LayoutParams(GridLayout.spec(GridLayout.UNDEFINED), GridLayout.spec(GridLayout.UNDEFINED, 1f)).apply {
-                width = 0
-                setMargins(dp(this@MainActivity, 6), dp(this@MainActivity, 6), dp(this@MainActivity, 6), dp(this@MainActivity, 6))
+            g.addView(card, LinearLayout.LayoutParams(0, -2, 1f).apply { setMargins(dp(this@MainActivity, 6), dp(this@MainActivity, 6), dp(this@MainActivity, 6), dp(this@MainActivity, 6)) })
+        }
+        dzial(R.drawable.fa_music, "Utwory", "baza · teksty · nuty · pobrane") { szukaj("teksty") }
+        dzial(R.drawable.fa_calendar_days, "Kalendarz", "terminy · zestawy · występy") { startActivity(Intent(this, KalendarzActivity::class.java)) }
+        return g
+    }
+
+    /** Skróty: najbliższy występ (zestaw, nuty) i ostatnio otwarta pieśń. */
+    private fun odswiezSkroty() {
+        skroty.removeAllViews()
+        val w = runCatching { KalendarzActivity.wystepy(bib, this) }.getOrDefault(emptyList())
+        val najbl = w.firstOrNull { !it.minal }
+        if (najbl != null) {
+            skroty.addView(naglowek("Najbliższy występ"))
+            val k = karta(najbl.nazwa, listOf(najbl.opis, "${najbl.piesni} pieśni").filter { it.isNotBlank() }.joinToString(" · "))
+            k.setOnClickListener { startActivity(Intent(this, ZestawActivity::class.java).putExtra("paczka", najbl.plik.absolutePath).putExtra("zestaw", najbl.zestaw)) }
+            skroty.addView(k)
+            skroty.addView(przycisk("▶  Nuty na występ", "tonalny") {
+                startActivity(Intent(this, WystepActivity::class.java).putExtra("paczka", najbl.plik.absolutePath).putExtra("zestaw", najbl.zestaw))
             })
         }
-        kafel("📖", "Teksty", "teksty pieśni, szukanie") { szukaj("teksty") }
-        kafel("🖥", "Slajdy", "rzutnik z telefonu – wkrótce") {
-            wkrotce("Slajdy i pokaz", "Wyświetlanie slajdów na rzutniku z telefonu lub tabletu (przejściówka HDMI albo Miracast), " +
-                "telefon jako pilot – awaryjnie, gdy komputer zawiedzie. W przygotowaniu.")
+        val sp = getSharedPreferences("start", MODE_PRIVATE)
+        val ost = sp.getString("tytul", null)
+        val plik = sp.getString("paczka", null)?.let { File(it) }
+        if (ost != null && plik != null && plik.exists()) {
+            skroty.addView(naglowek("Ostatnio otwarta pieśń"))
+            val k = karta(ost, "dotknij – okno pieśni")
+            k.setOnClickListener { startActivity(Intent(this, PiesnActivity::class.java).putExtra("paczka", plik.absolutePath).putExtra("piesn", sp.getInt("piesn", 0))) }
+            skroty.addView(k)
         }
-        kafel("🎼", "Nuty", "nuty na cały ekran") { szukaj("nuty") }
-        kafel("📅", "Kalendarz", "występy według daty") { startActivity(Intent(this, KalendarzActivity::class.java)) }
-        kafel("📋", "Zestaw", "ostatni występ – lista i plan") { ostatniZestaw(false) }
-        kafel("🎧", "Próba", "odsłuch MIDI i nagrań") { szukaj("proba") }
-        kafel("▶", "Występ", "nuty ostatniego występu") { ostatniZestaw(true) }
-        kafel("🛠", "Zaawansowane", "pobrane na telefonie, wysyłka") { startActivity(Intent(this, MojeActivity::class.java)) }
-        kafel("📂", "Otwórz paczkę", "albo plik nut z telefonu") { wybierz.launch(arrayOf("*/*")) }
-        kafel("⚙", "Ustawienia", "nuty, pedał, wygląd") { startActivity(Intent(this, UstawieniaActivity::class.java)) }
-        return g
     }
 
     private fun wkrotce(t: String, opis: String) =
@@ -128,8 +147,10 @@ class MainActivity : BazaActivity() {
 
     override fun onCreateOptionsMenu(menu: Menu): Boolean {
         menu.add(0, 1, 0, "Otwórz paczkę albo plik")
-        menu.add(0, 2, 1, "Paczki w telefonie")
-        menu.add(0, 3, 2, "O aplikacji")
+        menu.add(0, 2, 1, "Pobrane i paczki w telefonie")
+        menu.add(0, 4, 2, "Slajdy (wkrótce)")
+        menu.add(0, 5, 3, "Ustawienia")
+        menu.add(0, 3, 4, "O aplikacji")
         return true
     }
 
@@ -137,6 +158,9 @@ class MainActivity : BazaActivity() {
         when (item.itemId) {
             1 -> wybierz.launch(arrayOf("*/*"))
             2 -> startActivity(Intent(this, MojeActivity::class.java))
+            4 -> wkrotce("Slajdy i pokaz", "Wyświetlanie slajdów na rzutniku albo telewizorze z telefonu lub tabletu (przejściówka HDMI albo " +
+                "Miracast), telefon jako pilot – także awaryjnie, gdy komputer zawiedzie. W przygotowaniu.")
+            5 -> startActivity(Intent(this, UstawieniaActivity::class.java))
             3 -> MaterialAlertDialogBuilder(this).setTitle("Liber Canticorum").setMessage(
                 "Wolny śpiewnik dla wspólnot – na telefon i tablet organisty, dyrygenta i chórzysty.\n\n" +
                     "Wersja ${packageManager.getPackageInfo(packageName, 0).versionName}. Licencja GPL-3.0.\n\n" +

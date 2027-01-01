@@ -33,6 +33,14 @@ class SzukajActivity : BazaActivity() {
     private val paczki = ArrayList<Paczka>()
     private val indeksy = ArrayList<Pair<Paczka, Szukaj.Indeks>>()
     private var wyniki: List<Pair<Paczka, Piesn>> = emptyList()
+    /** Wiersze listy: nagłówek grupy (tag) albo pieśń. */
+    private sealed class Wiersz {
+        class Grupa(val nazwa: String, val ile: Int, val zwinieta: Boolean) : Wiersz()
+        class Utwor(val p: Paczka, val s: Piesn) : Wiersz()
+    }
+    private var wiersze: List<Wiersz> = emptyList()
+    private val zwiniete = HashSet<String>()
+    private var rozwinieteDomyslnie = false
     private lateinit var adapter: BaseAdapter
     private var zapytanie = ""
     private var tryb = "teksty"
@@ -104,15 +112,16 @@ class SzukajActivity : BazaActivity() {
         val path = intent.getStringExtra("paczka") ?: return finish()
         tryb = intent.getStringExtra("tryb") ?: "teksty"
         filtry += prefs.getStringSet("filtry:$tryb", emptySet()).orEmpty()
+        zwiniete += prefs.getStringSet("zwiniete", emptySet()).orEmpty()
+        rozwinieteDomyslnie = prefs.getBoolean("rozwiniete", false)
         val bib = Biblioteka(this)
         for (f in listOf(File(path), bib.moje).distinct().filter { it.exists() }) {
             runCatching { Paczka(f) }.onSuccess { p -> paczki += p; indeksy += p to Szukaj.Indeks(p.songs) }
         }
         if (paczki.isEmpty()) return toastFinish("Nie można otworzyć paczki.")
-        title = when (tryb) { "nuty" -> "Nuty"; "proba" -> "Próba – odsłuch"; else -> "Teksty pieśni" }
+        title = when (tryb) { "nuty" -> "Nuty"; "proba" -> "Próba – odsłuch"; else -> "Utwory" }
         val pole = TextInputLayout(this).apply {
-            hint = "Szukaj: tytuł albo słowa"
-            helperText = "Bez polskich znaków też: „zdrowas badz”."
+            hint = "Szukaj: tytuł albo słowa (bez polskich znaków też)"
             setStartIconDrawable(android.R.drawable.ic_menu_search)
         }
         val q = TextInputEditText(pole.context).apply {
@@ -122,21 +131,28 @@ class SzukajActivity : BazaActivity() {
         pole.addView(q)
         val list = lista()
         adapter = object : BaseAdapter() {
-            override fun getCount() = wyniki.size
-            override fun getItem(position: Int) = wyniki[position]
+            override fun getCount() = wiersze.size
+            override fun getItem(position: Int) = wiersze[position]
             override fun getItemId(position: Int) = position.toLong()
-            override fun getView(position: Int, convertView: View?, parent: ViewGroup?): View {
-                val (p, s) = wyniki[position]
-                val opis = listOf(if (p.rodzaj == "moje") "📥 pobrane" else "", if (s.musicxml().isNotEmpty()) "🎼 nuty z akordami" else if (s.nuty().isNotEmpty()) "🎼 nuty" else "bez nut",
-                                  if (s.midi().isNotEmpty()) "🎹 MIDI" else "", if (s.nagrania().isNotEmpty()) "🎧 nagrania" else "",
-                                  s.zrodlo).filter { it.isNotBlank() }
-                return karta(s.title, opis.joinToString(" · "))
+            override fun getViewTypeCount() = 2
+            override fun getItemViewType(position: Int) = if (wiersze[position] is Wiersz.Grupa) 0 else 1
+            override fun getView(position: Int, convertView: View?, parent: ViewGroup?): View = when (val w = wiersze[position]) {
+                is Wiersz.Grupa -> naglowekGrupy(w)
+                is Wiersz.Utwor -> wierszUtworu(w.p, w.s)
             }
         }
         list.adapter = adapter
+        list.divider = null
         list.setOnItemClickListener { _, _, pos, _ ->
-            val (p, s) = wyniki[pos]
-            startActivity(Intent(this, PiesnActivity::class.java).putExtra("paczka", p.file.absolutePath).putExtra("piesn", s.index))
+            when (val w = wiersze.getOrNull(pos)) {
+                is Wiersz.Grupa -> {
+                    if (w.nazwa in zwiniete) zwiniete.remove(w.nazwa) else zwiniete += w.nazwa   // odstępstwo od stanu domyślnego
+                    prefs.edit().putStringSet("zwiniete", HashSet(zwiniete)).apply()
+                    szukaj(zapytanie)
+                }
+                is Wiersz.Utwor -> startActivity(Intent(this, PiesnActivity::class.java).putExtra("paczka", w.p.file.absolutePath).putExtra("piesn", w.s.index))
+                null -> {}
+            }
         }
         q.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
@@ -150,6 +166,7 @@ class SzukajActivity : BazaActivity() {
         root.addView(pole, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
             setMargins(dp(this@SzukajActivity, 16), 0, dp(this@SzukajActivity, 16), dp(this@SzukajActivity, 4))
         })
+        root.addView(legenda(), LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         root.addView(list, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
         setContentView(root)
         szukaj("")
@@ -165,10 +182,88 @@ class SzukajActivity : BazaActivity() {
             } && pasuje(p, s)
         }
         supportActionBar?.subtitle = "${wyniki.size} pieśni" + if (filtry.isNotEmpty()) " · filtry: ${filtry.size}" else ""
+        wiersze = if (t.isNotBlank()) wyniki.map { Wiersz.Utwor(it.first, it.second) }      // szukanie – płaska lista
+        else {
+            // grupy wg tagów (pieśń z kilkoma tagami – w kilku grupach), na końcu „Bez tagu” i „Pobrane na telefonie”
+            val grupy = LinkedHashMap<String, MutableList<Pair<Paczka, Piesn>>>()
+            wyniki.forEach { ps -> val tg = if (ps.first.rodzaj == "moje") listOf(POBRANE) else tagi(ps.second).ifEmpty { listOf(BEZ_TAGU) }
+                tg.forEach { grupy.getOrPut(it) { ArrayList() } += ps } }
+            val kolej = grupy.keys.filter { it != BEZ_TAGU && it != POBRANE }.sortedWith(compareBy(java.text.Collator.getInstance(java.util.Locale.forLanguageTag("pl")), { it })) +
+                listOf(BEZ_TAGU, POBRANE).filter { it in grupy }
+            if (kolej.size <= 1) wyniki.map { Wiersz.Utwor(it.first, it.second) }
+            else kolej.flatMap { g ->
+                val zw = czyZwinieta(g)
+                listOf<Wiersz>(Wiersz.Grupa(g, grupy.getValue(g).size, zw)) + if (zw) emptyList() else grupy.getValue(g).map { Wiersz.Utwor(it.first, it.second) }
+            }
+        }
         adapter.notifyDataSetChanged()
     }
 
+    private val BEZ_TAGU = "Bez tagu"
+    private val POBRANE = "📥 Pobrane na telefonie"
+
+    /** Zbiór „zwiniete” trzyma grupy zmienione względem domyślnego stanu (domyślnie wszystkie zwinięte). */
+    private fun czyZwinieta(g: String) = if (rozwinieteDomyslnie) g in zwiniete else g !in zwiniete
+
+    private fun naglowekGrupy(w: Wiersz.Grupa): View = LinearLayout(this).apply {
+        gravity = android.view.Gravity.CENTER_VERTICAL
+        setPadding(dp(context, 16), dp(context, 10), dp(context, 16), dp(context, 10))
+        setBackgroundColor(kolor(com.google.android.material.R.attr.colorSurfaceContainer))
+        addView(android.widget.ImageView(context).apply {
+            setImageResource(if (w.zwinieta) R.drawable.fa_chevron_right else R.drawable.fa_chevron_down)
+            imageTintList = android.content.res.ColorStateList.valueOf(kolor(com.google.android.material.R.attr.colorPrimary))
+        }, LinearLayout.LayoutParams(dp(context, 14), dp(context, 14)).apply { marginEnd = dp(context, 10) })
+        addView(tekst(w.nazwa, com.google.android.material.R.style.TextAppearance_Material3_TitleSmall), LinearLayout.LayoutParams(0, -2, 1f))
+        addView(tekst("${w.ile}", com.google.android.material.R.style.TextAppearance_Material3_LabelMedium, com.google.android.material.R.attr.colorOnSurfaceVariant))
+        contentDescription = "Grupa ${w.nazwa}, ${w.ile} pieśni, " + if (w.zwinieta) "zwinięta – dotknij, aby rozwinąć" else "rozwinięta – dotknij, aby zwinąć"
+    }
+
+    /** Wyposażenie utworu: (ikona, opis) – nuty z akordami, PDF, MIDI, nagrania, tekst, pobrane. */
+    private fun wyposazenie(p: Paczka, s: Piesn): List<Pair<Int, String>> = listOfNotNull(
+        (R.drawable.fa_music to "nuty z akordami").takeIf { s.musicxml().isNotEmpty() },
+        (R.drawable.fa_file_pdf to "nuty PDF").takeIf { s.nuty().isNotEmpty() },
+        (R.drawable.fa_wave_square to "MIDI").takeIf { s.midi().isNotEmpty() },
+        (R.drawable.fa_headphones to "nagrania").takeIf { s.nagrania().isNotEmpty() },
+        (R.drawable.fa_file_lines to "tekst").takeIf { s.refren.isNotBlank() || s.zwrotki.isNotBlank() },
+        (R.drawable.fa_download to "pobrane").takeIf { p.rodzaj == "moje" },
+    )
+
+    private fun ikonki(lista: List<Pair<Int, String>>, rozmiar: Int): LinearLayout = LinearLayout(this).apply {
+        gravity = android.view.Gravity.CENTER_VERTICAL
+        lista.forEach { (ik, _) ->
+            addView(android.widget.ImageView(context).apply {
+                setImageResource(ik)
+                imageTintList = android.content.res.ColorStateList.valueOf(kolor(com.google.android.material.R.attr.colorOnSurfaceVariant))
+            }, LinearLayout.LayoutParams(dp(context, rozmiar), dp(context, rozmiar)).apply { marginStart = dp(context, 7) })
+        }
+    }
+
+    private fun wierszUtworu(p: Paczka, s: Piesn): View = LinearLayout(this).apply {
+        gravity = android.view.Gravity.CENTER_VERTICAL
+        setPadding(dp(context, 20), dp(context, 9), dp(context, 16), dp(context, 9))
+        addView(tekst(s.title, com.google.android.material.R.style.TextAppearance_Material3_BodyLarge).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END },
+            LinearLayout.LayoutParams(0, -2, 1f))
+        val w = wyposazenie(p, s)
+        addView(ikonki(w, 15))
+        contentDescription = s.title + if (w.isNotEmpty()) ": " + w.joinToString(", ") { it.second } else ""
+    }
+
+    /** Objaśnienie symboli – jeden wiersz pod wyszukiwaniem. */
+    private fun legenda(): View = android.widget.HorizontalScrollView(this).apply {
+        val l = LinearLayout(context).apply { gravity = android.view.Gravity.CENTER_VERTICAL; setPadding(dp(context, 12), 0, dp(context, 12), dp(context, 6)) }
+        listOf(R.drawable.fa_music to "akordy", R.drawable.fa_file_pdf to "PDF", R.drawable.fa_wave_square to "MIDI",
+               R.drawable.fa_headphones to "nagrania", R.drawable.fa_file_lines to "tekst", R.drawable.fa_download to "pobrane").forEach { (ik, t) ->
+            l.addView(ikonki(listOf(ik to t), 12))
+            l.addView(tekst(t, com.google.android.material.R.style.TextAppearance_Material3_LabelSmall, com.google.android.material.R.attr.colorOnSurfaceVariant)
+                .apply { setPadding(dp(context, 3), 0, dp(context, 6), 0) })
+        }
+        addView(l)
+        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+    }
+
     override fun onCreateOptionsMenu(menu: Menu): Boolean {
+        menu.add(0, 3, 0, "Rozwiń / zwiń wszystkie")
+        menu.add(0, 4, 0, "Pobrane i paczki")
         menu.add(0, 2, 0, if (filtry.isEmpty()) "Filtry" else "Filtry (${filtry.size})").setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS)
         menu.add(0, 1, 1, "Szukaj w MuseScore").setShowAsAction(MenuItem.SHOW_AS_ACTION_IF_ROOM)
         return true
@@ -177,6 +272,11 @@ class SzukajActivity : BazaActivity() {
     override fun onOptionsItemSelected(item: MenuItem): Boolean {
         if (item.itemId == 1) { szukajWMuseScore(this, zapytanie); return true }
         if (item.itemId == 2) { oknoFiltrow(); return true }
+        if (item.itemId == 3) {
+            rozwinieteDomyslnie = !rozwinieteDomyslnie; zwiniete.clear()
+            prefs.edit().putBoolean("rozwiniete", rozwinieteDomyslnie).putStringSet("zwiniete", emptySet()).apply(); szukaj(zapytanie); return true
+        }
+        if (item.itemId == 4) { startActivity(Intent(this, MojeActivity::class.java)); return true }
         return super.onOptionsItemSelected(item)
     }
 
