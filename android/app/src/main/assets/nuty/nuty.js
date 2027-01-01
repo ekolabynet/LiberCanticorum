@@ -114,9 +114,7 @@ function podzielone(d) {
     const nazwa = sp ? tekstZ(sp, "part-name") : "";
     const gl = glosyPartii(p);
     // akompaniament = partia w akordach (np. organy, fortepian); czterogłos zapisany jako „Piano” – do podziału
-    const nuty = [...p.getElementsByTagName("note")].filter(n => pierwsze(n, "pitch"));
-    const wAkordach = nuty.length ? nuty.filter(n => pierwsze(n, "chord")).length / nuty.length : 0;
-    const akomp = wAkordach > 0.3 || (AKOMP.test(nazwa) && gl.length < 2);
+    const akomp = czyAkompaniament(p, nazwa);
     if (akomp || gl.length < 2) { wyniki.push({p, nazwa, akomp, sp}); return; }
     gl.forEach((g, i) => {
       const np = jedenGlos(p, g.pieciolinia, g.glos, i === 0);
@@ -192,16 +190,27 @@ function elHarmonii(d, a, kwinty, przesuniecie, dziel) {
 }
 
 /** Organista: pierwszy głos pierwszej partii (melodia ze zwrotkami); akordy z pliku albo ułożone z czterogłosu. */
+function czyAkompaniament(p, nazwa) {
+  const nuty = [...p.getElementsByTagName("note")].filter(n => pierwsze(n, "pitch"));
+  const wAkordach = nuty.length ? nuty.filter(n => pierwsze(n, "chord")).length / nuty.length : 0;
+  return wAkordach > 0.3 || (AKOMP.test(nazwa) && glosyPartii(p).length < 2);
+}
+
 function linia(d, zAkordami) {
   const w = d.cloneNode(true);
   const czesci = [...w.getElementsByTagName("part")];
   if (!czesci.length) return serial(w);
-  const p0 = czesci[0];
+  const spis = w.getElementsByTagName("part-list")[0];
+  const nazwa = p => { const sp = spis && [...spis.getElementsByTagName("score-part")].find(s => s.getAttribute("id") === p.getAttribute("id")); return sp ? tekstZ(sp, "part-name") : ""; };
+  // melodia: pierwsza partia śpiewana z nutami (nie akompaniament w akordach), jej górny głos
+  const p0 = czesci.find(p => glosyPartii(p).length && !czyAkompaniament(p, nazwa(p))) || czesci.find(p => glosyPartii(p).length) || czesci[0];
   const gl = glosyPartii(p0);
   const mel = gl.length ? jedenGlos(p0, gl[0].pieciolinia, gl[0].glos, true) : p0.cloneNode(true);
-  const spis = w.getElementsByTagName("part-list")[0];
-  if (spis) [...spis.children].forEach((s, i) => { if (i > 0 || s.tagName === "part-group") s.remove(); });
-  if (spis) [...spis.getElementsByTagName("part-name")].forEach(n => n.textContent = "");   // jedna linia – bez nazwy partii
+  if (spis) {                                  // w spisie zostaje tylko ta partia (bez klamer grup), bez nazwy
+    const id = p0.getAttribute("id");
+    [...spis.children].forEach(c => { if (!(c.tagName === "score-part" && c.getAttribute("id") === id)) c.remove(); });
+    [...spis.getElementsByTagName("part-name")].forEach(n => n.textContent = "");
+  }
   czesci.forEach(p => p.remove());
   w.documentElement.appendChild(mel);
   const maAkordy = !!mel.getElementsByTagName("harmony").length;
@@ -287,6 +296,7 @@ function rysuj() {
   let html = "";
   for (let i = 1; i <= n; i++) html += tk.renderToSVG(i);
   k.innerHTML = html;
+  mapa = null;
   if (o.polskie !== false) polskie(k);
   info("");
   LC.narysowano(n, document.querySelectorAll("g.harm").length, document.querySelectorAll("g.staff").length);
@@ -309,15 +319,27 @@ function midiGlosy() {
 }
 
 /** Kursor: podświetla nuty grające w chwili [ms] (czas utworu w tempie z pliku) i przewija do nich. */
-let grajace = [];
+let grajace = [], mapa = null;
+function nutyZMapy(ms) {
+  if (mapa === null) { try { mapa = tk.renderToTimemap({includeMeasures: false}) || []; } catch (e) { mapa = []; } }
+  const teraz = new Set();
+  for (const w of mapa) {
+    if ((w.tstamp || w.qstamp || 0) > ms) break;
+    (w.on || []).forEach(id => teraz.add(id));
+    (w.off || []).forEach(id => teraz.delete(id));
+  }
+  return [...teraz];
+}
 function kursor(ms) {
   if (!tk) return;
   grajace.forEach(e => e.classList.remove("gra"));
   grajace = [];
   if (ms < 0) return;
-  let el = {};
-  try { el = tk.getElementsAtTime(Math.round(ms)) || {}; } catch (e) { return; }
-  (el.notes || []).forEach(id => { const e = document.getElementById(id); if (e) { e.classList.add("gra"); grajace.push(e); } });
+  let ids = [];
+  try { ids = (tk.getElementsAtTime(Math.round(ms)) || {}).notes || []; } catch (e) { ids = []; }
+  let el = ids.map(id => document.getElementById(id)).filter(Boolean);
+  if (!el.length) el = nutyZMapy(ms).map(id => document.getElementById(id)).filter(Boolean);
+  el.forEach(e => { e.classList.add("gra"); grajace.push(e); });
   const pierwsza = grajace[0];
   if (pierwsza) {
     const r = pierwsza.getBoundingClientRect(), h = window.innerHeight;

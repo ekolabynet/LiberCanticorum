@@ -208,7 +208,7 @@ class ProbaActivity : BazaActivity() {
             check(1000 + widoki.indexOfFirst { it.first == tryb }.coerceAtLeast(0))
             addOnButtonCheckedListener { _, id, zaznaczony -> if (zaznaczony) zmienTryb(widoki[id - 1000].first) }
         }
-        pasekTrybu = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(dp(context, 8), dp(context, 6), dp(context, 8), dp(context, 6)) }
+        pasekTrybu = LinearLayout(this).apply { gravity = Gravity.CENTER; setPadding(dp(context, 8), dp(context, 6), dp(context, 8), dp(context, 6)) }
         val tresc = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             addView(przelacznik, LinearLayout.LayoutParams(-1, -2))
@@ -340,7 +340,7 @@ class ProbaActivity : BazaActivity() {
             val wiersz = LinearLayout(this)
             melodyczne().filter { rodzaj(it) != "K" }.forEach { g ->
                 val k = kluczGlosu(g)
-                wiersz.addView(okragly(etykieta(g), "Mój głos: ${nazwa(g)}", k == moj) { wybierzMoj(k) })
+                wiersz.addView(okragly(etykieta(g), "Mój głos: ${nazwa(g)}", k == moj, nazwa(g).lowercase()) { wybierzMoj(k) })
             }
             l.addView(HorizontalScrollView(this).apply { addView(wiersz) })
         }
@@ -382,20 +382,30 @@ class ProbaActivity : BazaActivity() {
         else -> 0xFF1F5E5B.toInt()             // morski
     }
 
-    /** Okrągły przycisk w kolorze widoku; aktywny – pełny kolor, pozostałe – przygaszone. */
-    private fun okragly(t: String, opis: String, aktywny: Boolean = true, akcja: () -> Unit): MaterialButton {
-        val d = dp(this, (60 * ui).toInt())
-        return MaterialButton(this).apply {
-            text = t; contentDescription = opis
+    /** Okrągły przycisk w kolorze widoku (symbol) z małym podpisem pod spodem; aktywny – pełny kolor. */
+    private fun okragly(t: String, opis: String, aktywny: Boolean = true, podpis: String = "", akcja: () -> Unit): View {
+        val d = dp(this, (58 * ui).toInt())
+        val b = MaterialButton(this).apply {
+            text = t; contentDescription = opis + if (podpis.isNotBlank()) " ($podpis)" else ""
             isAllCaps = false
-            textSize = (if (t.length > 3) 13f else 19f) * ui
+            textSize = (if (t.length > 3) 13f else 20f) * ui
             insetTop = 0; insetBottom = 0; minWidth = 0; minHeight = 0; minimumWidth = 0; minimumHeight = 0
             setPadding(0, 0, 0, 0)
             cornerRadius = d / 2
-            backgroundTintList = ColorStateList.valueOf(if (aktywny) kolorTrybu() else ColorUtils.setAlphaComponent(kolorTrybu(), 0x73))
+            backgroundTintList = ColorStateList.valueOf(if (aktywny) kolorTrybu() else ColorUtils.setAlphaComponent(kolorTrybu(), 0x66))
             setTextColor(0xFFFFFFFF.toInt())
             setOnClickListener { akcja() }
-            layoutParams = LinearLayout.LayoutParams(d, d).apply { marginEnd = dp(this@ProbaActivity, 6) }
+        }
+        return LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            addView(b, LinearLayout.LayoutParams(d, d))
+            if (podpis.isNotBlank()) addView(TextView(context).apply {
+                text = podpis; textSize = 10f * ui; gravity = Gravity.CENTER; maxLines = 2
+                setTextColor(kolor(MR.attr.colorOnSurfaceVariant))
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            }, LinearLayout.LayoutParams(d + dp(context, 12), -2))
+            layoutParams = LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(this@ProbaActivity, 2); marginEnd = dp(this@ProbaActivity, 2) }
         }
     }
 
@@ -410,30 +420,35 @@ class ProbaActivity : BazaActivity() {
         when (tryb) {
             "organista" -> {
                 if (xmlTryb) {
-                    l.addView(okragly("♭", "Transpozycja w dół") { zmienTranspozycje(-1) })
-                    l.addView(etykietaPodpis(if (transpozycja == 0) "0" else (if (transpozycja > 0) "+" else "") + transpozycja))
-                    l.addView(okragly("♯", "Transpozycja w górę") { zmienTranspozycje(1) })
-                    l.addView(okragly(if (widok == "linia") "1 linia" else "Całość", "Widok: jedna linia albo całość", true) {
-                        ustawWidok(if (widok == "linia") "calosc" else "linia")
+                    l.addView(okragly("♭", "Transpozycja w dół", podpis = "niżej") { zmienTranspozycje(-1) })
+                    l.addView(okragly(if (transpozycja == 0) "0" else (if (transpozycja > 0) "+" else "") + transpozycja,
+                        "Transpozycja – dotknij, aby wrócić do tonacji z nut", transpozycja != 0, "tonacja") {
+                        if (transpozycja != 0) zmienTranspozycje(-transpozycja)
                     })
-                    l.addView(okragly("Akordy", "Akordy ułożone z czterogłosu, gdy nut nie mają akordów", akordyAuto) {
+                    l.addView(okragly("♯", "Transpozycja w górę", podpis = "wyżej") { zmienTranspozycje(1) })
+                    l.addView(okragly("1", "Jedna linia: melodia ze zwrotkami", widok == "linia", "1 linia") { if (widok != "linia") ustawWidok("linia") })
+                    l.addView(okragly("≡", "Całe nuty, wszystkie głosy", widok != "linia", "całość") { if (widok == "linia") ustawWidok("calosc") })
+                    l.addView(okragly("C⁷", "Akordy ułożone z czterogłosu, gdy nut nie mają akordów", akordyAuto, "akordy") {
                         akordyAuto = !akordyAuto; prefs.edit().putBoolean("akordy_auto", akordyAuto).apply(); budujPasek(); budujUstawienia(); przerysuj()
                     })
-                } else l.addView(etykietaPodpis("Organista: transpozycja i akordy – dla nut MusicXML."))
+                } else l.addView(etykietaPodpis("Organista: transpozycja, 1 linia i akordy – dla nut MusicXML."))
             }
             "chorzysta" -> {
                 val mg = mojGlos()
-                l.addView(okragly(mg?.let { etykieta(it) } ?: "Mój?", "Mój głos – wybierz") { szuflady.openDrawer(Gravity.START) })
-                listOf("Mój ↑" to "glosniej", "Tylko" to "tylko", "Bez" to "bez", "SATB" to "wszystkie").forEach { (t, k) ->
-                    l.addView(okragly(t, when (k) { "glosniej" -> "Mój głos głośniej"; "tylko" -> "Tylko mój głos"; "bez" -> "Bez mojego głosu"; else -> "Wszystkie głosy równo" }) {
+                l.addView(okragly(mg?.let { etykieta(it) } ?: "?", "Mój głos – wybierz", mg != null, "mój głos") { szuflady.openDrawer(Gravity.START) })
+                listOf(Triple("🔊", "glosniej", "mój głośniej"), Triple("🎯", "tylko", "tylko mój"), Triple("🔇", "bez", "bez mojego"),
+                       Triple("SATB", "wszystkie", "wszystkie")).forEach { (t, k, podp) ->
+                    l.addView(okragly(t, podp, true, podp) {
                         if (k != "wszystkie" && mg == null) { Toast.makeText(this, "Najpierw wybierz swój głos (panel 🎚).", Toast.LENGTH_SHORT).show(); szuflady.openDrawer(Gravity.START) }
                         else { trybMoj(k); pokazSuwaki(); if (player == null) graj() else zastosujZaraz() }
                     })
                 }
             }
             else -> {                               // dyrygent: jeden głos albo SATB
-                (melodyczne().map { (if (rodzaj(it) == "K") "Ak" else etykieta(it)) to it.nr } + ("SATB" to -1)).forEach { (t, nr) ->
-                    l.addView(okragly(t, if (nr < 0) "Wszystkie głosy" else "Tylko ${midi?.glosy?.getOrNull(nr)?.let { nazwa(it) } ?: t}", dyrAktywny == nr) {
+                val podp = mapOf("S" to "sopran", "A" to "alt", "T" to "tenor", "B" to "bas", "K" to "akomp.")
+                (melodyczne().map { Triple(if (rodzaj(it) == "K") "Ak" else etykieta(it), it.nr, podp[rodzaj(it)] ?: nazwa(it).take(10).lowercase()) } +
+                    Triple("SATB", -1, "wszystkie")).forEach { (t, nr, pd) ->
+                    l.addView(okragly(t, if (nr < 0) "Wszystkie głosy" else "Tylko ${midi?.glosy?.getOrNull(nr)?.let { nazwa(it) } ?: t}", dyrAktywny == nr, pd) {
                         dyrAktywny = nr
                         midi?.glosy?.forEach { v -> glosnosc[v.nr] = if (nr < 0 || v.nr == nr || v.kanal == 9) 100 else 0 }
                         pokazSuwaki(); budujPasek()

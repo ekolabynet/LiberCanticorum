@@ -8,6 +8,18 @@ i nauki. Działa bez internetu.
 Kolejne wersje z GitHuba instalują się na poprzednią bez odinstalowywania (od budowania ze stałym kluczem, styczeń 2027).
 Odcisk klucza jest w podsumowaniu każdego budowania w zakładce Actions.
 
+## Wersja 0.7.1: symbole z podpisami, 1 linia w nutach wielopięcioliniowych, filtry
+
+- Okrągłe przyciski we wszystkich widokach: **symbol i mały podpis pod spodem**, pasek wyśrodkowany.
+  - Organista: ♭ niżej · tonacja (dotknij – z powrotem do nut) · ♯ wyżej · 1 – 1 linia · ≡ – całość · C⁷ – akordy.
+  - Chórzysta: mój głos · 🔊 mój głośniej · 🎯 tylko mój · 🔇 bez mojego · SATB.
+  - Dyrygent: S A T B Ak · SATB, z podpisami sopran, alt, tenor, bas, akomp., wszystkie.
+- **1 linia** działa także w nutach z klamrą grupującą partie i gdy pierwszą partią są organy (melodia – pierwsza
+  partia śpiewana).
+- **Kursor:** gdy Verovio nie poda nut dla danej chwili, aplikacja bierze je z mapy czasów nut.
+- **Filtry w wyszukiwaniu** (Teksty, Nuty, Próba – przycisk „Filtry”): nuty z akordami, PDF, MIDI, nagrania,
+  z tekstem, pobrane na telefonie oraz tagi z bazy. Zapamiętane dla każdego kafla.
+
 ## Wersja 0.7.0: trzy widoki – Organista, Chórzysta, Dyrygent; akordy z czterogłosu
 
 - **Jedno okno, trzy rozłączne widoki** (przełącznik u góry). Każdy ma swój kolor i swoje **okrągłe przyciski**

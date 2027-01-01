@@ -16,6 +16,7 @@ import android.view.ViewGroup
 import android.widget.BaseAdapter
 import android.widget.LinearLayout
 import android.widget.Toast
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.textfield.TextInputEditText
 import com.google.android.material.textfield.TextInputLayout
 import org.libercanticorum.core.Paczka
@@ -35,6 +36,46 @@ class SzukajActivity : BazaActivity() {
     private lateinit var adapter: BaseAdapter
     private var zapytanie = ""
     private var tryb = "teksty"
+    private val filtry = HashSet<String>()          // materiały (wszystkie muszą być) i „tag:…” (którykolwiek)
+    private val prefs by lazy { getSharedPreferences("szukaj", android.content.Context.MODE_PRIVATE) }
+
+    private val MATERIALY = listOf(
+        "xml" to "🎼 Nuty z akordami (MusicXML, z MuseScore)", "pdf" to "📄 Nuty PDF", "midi" to "🎹 MIDI (nauka głosów)",
+        "nagrania" to "🎧 Nagrania", "tekst" to "📝 Z tekstem", "pobrane" to "📥 Pobrane na telefonie",
+    )
+
+    private fun tagi(s: Piesn) = s.tagi.split(',', ';', '\n').map { it.trim() }.filter { it.isNotEmpty() }
+
+    private fun pasuje(p: Paczka, s: Piesn): Boolean {
+        for (f in filtry) when (f) {
+            "xml" -> if (s.musicxml().isEmpty()) return false
+            "pdf" -> if (s.nuty().isEmpty()) return false
+            "midi" -> if (s.midi().isEmpty()) return false
+            "nagrania" -> if (s.nagrania().isEmpty()) return false
+            "tekst" -> if (s.refren.isBlank() && s.zwrotki.isBlank()) return false
+            "pobrane" -> if (p.rodzaj != "moje") return false
+        }
+        val wybraneTagi = filtry.filter { it.startsWith("tag:") }.map { it.removePrefix("tag:") }
+        return wybraneTagi.isEmpty() || tagi(s).any { it in wybraneTagi }
+    }
+
+    /** Okno filtrów: materiały pieśni i tagi z bazy; zapamiętane dla tego kafla. */
+    private fun oknoFiltrow() {
+        val wszystkieTagi = paczki.flatMap { p -> p.songs.flatMap { tagi(it) } }.groupingBy { it }.eachCount()
+            .entries.sortedByDescending { it.value }.take(60).map { it.key }
+        val pozycje = MATERIALY + wszystkieTagi.map { "tag:$it" to "🏷 $it" }
+        val zazn = BooleanArray(pozycje.size) { pozycje[it].first in filtry }
+        MaterialAlertDialogBuilder(this).setTitle("Filtry")
+            .setMultiChoiceItems(pozycje.map { it.second }.toTypedArray(), zazn) { _, i, c -> zazn[i] = c }
+            .setPositiveButton("Pokaż") { _, _ ->
+                filtry.clear(); pozycje.forEachIndexed { i, (k, _) -> if (zazn[i]) filtry += k }
+                zapiszFiltry(); szukaj(zapytanie)
+            }
+            .setNeutralButton("Wyczyść") { _, _ -> filtry.clear(); zapiszFiltry(); szukaj(zapytanie) }
+            .setNegativeButton("Anuluj", null).show()
+    }
+
+    private fun zapiszFiltry() { prefs.edit().putStringSet("filtry:$tryb", HashSet(filtry)).apply(); invalidateOptionsMenu() }
 
     companion object {
         /** Wyszukiwanie nut na musescore.com – link otwiera aplikacja MuseScore (jeśli go przejmuje) albo przeglądarka.
@@ -62,6 +103,7 @@ class SzukajActivity : BazaActivity() {
         super.onCreate(savedInstanceState)
         val path = intent.getStringExtra("paczka") ?: return finish()
         tryb = intent.getStringExtra("tryb") ?: "teksty"
+        filtry += prefs.getStringSet("filtry:$tryb", emptySet()).orEmpty()
         val bib = Biblioteka(this)
         for (f in listOf(File(path), bib.moje).distinct().filter { it.exists() }) {
             runCatching { Paczka(f) }.onSuccess { p -> paczki += p; indeksy += p to Szukaj.Indeks(p.songs) }
@@ -115,24 +157,26 @@ class SzukajActivity : BazaActivity() {
 
     private fun szukaj(t: String) {
         zapytanie = t
-        wyniki = indeksy.flatMap { (p, ix) -> ix.szukaj(t).map { p to it } }.filter { (_, s) ->
+        wyniki = indeksy.flatMap { (p, ix) -> ix.szukaj(t).map { p to it } }.filter { (p, s) ->
             when (tryb) {
                 "nuty" -> s.nuty().isNotEmpty() || s.musicxml().isNotEmpty()
                 "proba" -> s.midi().isNotEmpty() || s.nagrania().isNotEmpty() || s.musicxml().isNotEmpty()
                 else -> true
-            }
+            } && pasuje(p, s)
         }
-        supportActionBar?.subtitle = "${wyniki.size} pieśni"
+        supportActionBar?.subtitle = "${wyniki.size} pieśni" + if (filtry.isNotEmpty()) " · filtry: ${filtry.size}" else ""
         adapter.notifyDataSetChanged()
     }
 
     override fun onCreateOptionsMenu(menu: Menu): Boolean {
-        menu.add(0, 1, 0, "Szukaj w MuseScore").setShowAsAction(MenuItem.SHOW_AS_ACTION_IF_ROOM)
+        menu.add(0, 2, 0, if (filtry.isEmpty()) "Filtry" else "Filtry (${filtry.size})").setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS)
+        menu.add(0, 1, 1, "Szukaj w MuseScore").setShowAsAction(MenuItem.SHOW_AS_ACTION_IF_ROOM)
         return true
     }
 
     override fun onOptionsItemSelected(item: MenuItem): Boolean {
         if (item.itemId == 1) { szukajWMuseScore(this, zapytanie); return true }
+        if (item.itemId == 2) { oknoFiltrow(); return true }
         return super.onOptionsItemSelected(item)
     }
 
