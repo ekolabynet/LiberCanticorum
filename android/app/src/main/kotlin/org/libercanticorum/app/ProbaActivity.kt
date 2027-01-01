@@ -88,6 +88,8 @@ class ProbaActivity : BazaActivity() {
     private var petla = false
     private var skokN = 4
     private lateinit var skoki: LinearLayout
+    private var akordyT: TextView? = null            // organista, samo MIDI: akordy takt po takcie
+    private val zakladki = ArrayList<MaterialButton>()
     private var skala = 45
 
     // odtwarzanie
@@ -168,6 +170,12 @@ class ProbaActivity : BazaActivity() {
         } else ScrollView(this).apply {
             val l = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
             addView(l)
+            akordyT = TextView(context).apply {
+                typeface = android.graphics.Typeface.MONOSPACE; textSize = 16f * ui; setTextIsSelectable(true)
+                setPadding(dp(context, 16), dp(context, 12), dp(context, 16), dp(context, 12))
+                setTextColor(kolor(MR.attr.colorOnSurface)); visibility = View.GONE
+            }
+            l.addView(akordyT)
             val pdf = pdfPiesni()
             if (pdf != null) nutyPdf(l, pdf)          // nuty PDF tej pieśni – na środku (bez kursora)
             else {
@@ -177,10 +185,12 @@ class ProbaActivity : BazaActivity() {
         }
 
         // dół: odtwarzacz
-        fun ikona(t: String, opis: String, akcja: () -> Unit) = przycisk(t, "tekst") { akcja() }.apply {
-            textSize = 22f * ui; contentDescription = opis; minWidth = dp(context, (56 * ui).toInt()); minimumWidth = minWidth
+        fun ikona(ik: Int, opis: String, akcja: () -> Unit) = przycisk("", "tekst") { akcja() }.apply {
+            contentDescription = opis; minWidth = dp(context, (56 * ui).toInt()); minimumWidth = minWidth
+            setIconResource(ik); iconGravity = MaterialButton.ICON_GRAVITY_TEXT_START; iconPadding = 0
+            iconSize = dp(context, (24 * ui).toInt()); iconTint = ColorStateList.valueOf(kolor(MR.attr.colorOnSurface))
         }
-        grajB = ikona("▶", "Graj / pauza") { grajPauza() }
+        grajB = ikona(R.drawable.fa_play, "Graj / pauza") { grajPauza() }
         pasek = SeekBar(this).apply {
             contentDescription = "Miejsce w utworze"
             setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
@@ -196,14 +206,14 @@ class ProbaActivity : BazaActivity() {
             setPadding(dp(context, 8), 0, dp(context, 8), dp(context, 4))
             addView(LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL; addView(pasek, LinearLayout.LayoutParams(0, -2, 1f)); addView(czasT) })
             skoki = LinearLayout(context).apply { gravity = Gravity.CENTER }
-            addView(skoki, LinearLayout.LayoutParams(-1, -2))
+            addView(HorizontalScrollView(context).apply { isFillViewport = true; addView(skoki) }, LinearLayout.LayoutParams(-1, -2))
             addView(LinearLayout(context).apply {
                 gravity = Gravity.CENTER
-                addView(ikona("🎚", "Panel głosów") { szuflady.openDrawer(Gravity.START) })
-                addView(ikona("⏮", "Na początek") { naPoczatek() })
+                addView(ikona(R.drawable.fa_sliders, "Panel głosów") { szuflady.openDrawer(Gravity.START) })
+                addView(ikona(R.drawable.fa_backward_step, "Na początek") { naPoczatek() })
                 addView(grajB)
-                addView(ikona("⏹", "Stop") { stop() })
-                addView(ikona("⚙", "Ustawienia") { szuflady.openDrawer(Gravity.END) })
+                addView(ikona(R.drawable.fa_stop, "Stop") { stop() })
+                addView(ikona(R.drawable.fa_gear, "Ustawienia") { szuflady.openDrawer(Gravity.END) })
             })
         }
         // góra: trzy widoki w jednym oknie
@@ -212,10 +222,12 @@ class ProbaActivity : BazaActivity() {
             isSingleSelection = true; isSelectionRequired = true
             setPadding(dp(context, 8), dp(context, 4), dp(context, 8), dp(context, 4))
             widoki.forEachIndexed { i, (k, t) ->
-                addView(przycisk(t, "obrys") {}.apply { id = 1000 + i; textSize = 13f * ui; tag = k }, LinearLayout.LayoutParams(0, -2, 1f))
+                val b = przycisk(t, "obrys") {}.apply { id = 1000 + i; textSize = 13f * ui; tag = k; isAllCaps = false }
+                zakladki += b
+                addView(b, LinearLayout.LayoutParams(0, -2, 1f))
             }
             check(1000 + widoki.indexOfFirst { it.first == tryb }.coerceAtLeast(0))
-            addOnButtonCheckedListener { _, id, zaznaczony -> if (zaznaczony) zmienTryb(widoki[id - 1000].first) }
+            addOnButtonCheckedListener { _, id, zaznaczony -> if (zaznaczony) zmienTryb(widoki[id - 1000].first); kolorujZakladki() }
         }
         pasekTrybu = LinearLayout(this).apply { gravity = Gravity.CENTER; setPadding(dp(context, 8), dp(context, 6), dp(context, 8), dp(context, 6)) }
         val tresc = LinearLayout(this).apply {
@@ -241,6 +253,7 @@ class ProbaActivity : BazaActivity() {
             addView(su, DrawerLayout.LayoutParams(szer, -1, Gravity.END))
         }
         setContentView(szuflady)
+        kolorujZakladki()
         budujUstawienia()
         budujPasek()
         budujSkoki()
@@ -293,7 +306,7 @@ class ProbaActivity : BazaActivity() {
     inner class Most {
         @JavascriptInterface fun xml(): String = this@ProbaActivity.xml
         @JavascriptInterface fun opcje(): String = JSONObject()
-            .put("transpozycja", transpozycja).put("widok", widok).put("akordy", akordyAuto).put("skala", skala)
+            .put("transpozycja", transpozycja).put("widok", widok).put("akordy", akordyAuto && tryb == "organista").put("skala", skala)
             .put("polskie", Ustawienia.polskieAkordy(this@ProbaActivity)).toString()
         @JavascriptInterface fun narysowano(strony: Int, akordy: Int, pieciolinie: Int) =
             runOnUiThread { web?.evaluateJavascript("midiGlosy(); takty()", null) }
@@ -336,7 +349,7 @@ class ProbaActivity : BazaActivity() {
         val b = baza ?: return
         val dziel = rozdziel ?: b.doRozdzielenia()
         val nowe = if (dziel) runCatching { b.rozdzielone() }.getOrDefault(b) else b
-        if (!xmlTryb) { miary = runCatching { b.miaryMs() }.getOrDefault(emptyList()); budujSkoki() }
+        if (!xmlTryb) { miary = runCatching { b.miaryMs() }.getOrDefault(emptyList()); budujSkoki(); odswiezAkordy() }
         val zmianaUkladu = midi?.glosy?.map { it.nazwa } != nowe.glosy.map { it.nazwa }
         midi = nowe
         if (zmianaUkladu || glosnosc.isEmpty()) {
@@ -393,14 +406,23 @@ class ProbaActivity : BazaActivity() {
 
     // ---------- trzy widoki: kolory, okrągłe przyciski, pasek nad odtwarzaczem ----------
 
-    private fun kolorTrybu(): Int = when (tryb) {
+    private fun kolorTrybu(t: String = tryb): Int = when (t) {
         "organista" -> 0xFF7B5C1E.toInt()      // złoto-brąz
         "dyrygent" -> 0xFF7A2E3A.toInt()       // bordo
         else -> 0xFF1F5E5B.toInt()             // morski
     }
 
+    /** Zakładka widoku w kolorze jego przycisków: wybrana – wypełniona, pozostałe – obrys i napis w tym kolorze. */
+    private fun kolorujZakladki() = zakladki.forEach { b ->
+        val k = kolorTrybu(b.tag as String)
+        val wybrana = b.tag == tryb
+        b.backgroundTintList = ColorStateList.valueOf(if (wybrana) k else 0x00000000)
+        b.strokeColor = ColorStateList.valueOf(k)
+        b.setTextColor(if (wybrana) 0xFFFFFFFF.toInt() else k)
+    }
+
     /** Okrągły przycisk w kolorze widoku (symbol) z małym podpisem pod spodem; aktywny – pełny kolor. */
-    private fun okragly(t: String, opis: String, aktywny: Boolean = true, podpis: String = "", akcja: () -> Unit): View {
+    private fun okragly(t: String, opis: String, aktywny: Boolean = true, podpis: String = "", ikona: Int? = null, akcja: () -> Unit): View {
         val d = dp(this, (58 * ui).toInt())
         val b = MaterialButton(this).apply {
             text = t; contentDescription = opis + if (podpis.isNotBlank()) " ($podpis)" else ""
@@ -411,6 +433,10 @@ class ProbaActivity : BazaActivity() {
             cornerRadius = d / 2
             backgroundTintList = ColorStateList.valueOf(if (aktywny) kolorTrybu() else ColorUtils.setAlphaComponent(kolorTrybu(), 0x66))
             setTextColor(0xFFFFFFFF.toInt())
+            if (ikona != null) {
+                setIconResource(ikona); iconGravity = MaterialButton.ICON_GRAVITY_TEXT_START; iconPadding = 0
+                iconSize = dp(context, (24 * ui).toInt()); iconTint = ColorStateList.valueOf(0xFFFFFFFF.toInt())
+            }
             setOnClickListener { akcja() }
         }
         return LinearLayout(this).apply {
@@ -436,30 +462,31 @@ class ProbaActivity : BazaActivity() {
         l.removeAllViews()
         when (tryb) {
             "organista" -> {
+                l.addView(okragly("♭", "Transpozycja w dół", podpis = "niżej") { zmienTranspozycje(-1) })
+                l.addView(okragly(if (transpozycja == 0) "0" else (if (transpozycja > 0) "+" else "") + transpozycja,
+                    "Transpozycja – dotknij, aby wrócić do tonacji z nut", transpozycja != 0, "tonacja") {
+                    if (transpozycja != 0) zmienTranspozycje(-transpozycja)
+                })
+                l.addView(okragly("♯", "Transpozycja w górę", podpis = "wyżej") { zmienTranspozycje(1) })
                 if (xmlTryb) {
-                    l.addView(okragly("♭", "Transpozycja w dół", podpis = "niżej") { zmienTranspozycje(-1) })
-                    l.addView(okragly(if (transpozycja == 0) "0" else (if (transpozycja > 0) "+" else "") + transpozycja,
-                        "Transpozycja – dotknij, aby wrócić do tonacji z nut", transpozycja != 0, "tonacja") {
-                        if (transpozycja != 0) zmienTranspozycje(-transpozycja)
-                    })
-                    l.addView(okragly("♯", "Transpozycja w górę", podpis = "wyżej") { zmienTranspozycje(1) })
                     l.addView(okragly("1", "Jedna linia: melodia ze zwrotkami", widok == "linia", "1 linia") { if (widok != "linia") ustawWidok("linia") })
                     l.addView(okragly("≡", "Całe nuty, wszystkie głosy", widok != "linia", "całość") { if (widok == "linia") ustawWidok("calosc") })
-                    l.addView(okragly("C⁷", "Akordy ułożone z czterogłosu, gdy nut nie mają akordów", akordyAuto, "akordy") {
-                        akordyAuto = !akordyAuto; prefs.edit().putBoolean("akordy_auto", akordyAuto).apply(); budujPasek(); budujUstawienia(); przerysuj()
-                    })
-                } else l.addView(etykietaPodpis("Organista: transpozycja, 1 linia i akordy – dla nut MusicXML."))
+                }
+                l.addView(okragly("C⁷", "Akordy ułożone z czterogłosu, gdy nut nie mają akordów", akordyAuto, "akordy") {
+                    akordyAuto = !akordyAuto; prefs.edit().putBoolean("akordy_auto", akordyAuto).apply(); budujPasek(); budujUstawienia(); przerysuj(); odswiezAkordy()
+                })
             }
             "chorzysta" -> {
                 val mg = mojGlos()
-                l.addView(okragly(mg?.let { etykieta(it) } ?: "?", "Mój głos – wybierz", mg != null, "mój głos") { szuflady.openDrawer(Gravity.START) })
-                listOf(Triple("🔊", "glosniej", "mój głośniej"), Triple("🎯", "tylko", "tylko mój"), Triple("🔇", "bez", "bez mojego"),
-                       Triple("SATB", "wszystkie", "wszystkie")).forEach { (t, k, podp) ->
-                    l.addView(okragly(t, podp, true, podp) {
+                l.addView(okragly("", "Mój głos – wybierz", mg != null, "mój głos" + (mg?.let { ": " + etykieta(it) } ?: ""), R.drawable.fa_user) { szuflady.openDrawer(Gravity.START) })
+                listOf(Triple(R.drawable.fa_volume_high, "glosniej", "mój głośniej"), Triple(R.drawable.fa_bullseye, "tylko", "tylko mój"),
+                       Triple(R.drawable.fa_volume_xmark, "bez", "bez mojego"), Triple(R.drawable.fa_users, "wszystkie", "SATB")).forEach { (ik, k, podp) ->
+                    l.addView(okragly("", podp, true, podp, ik) {
                         if (k != "wszystkie" && mg == null) { Toast.makeText(this, "Najpierw wybierz swój głos (panel 🎚).", Toast.LENGTH_SHORT).show(); szuflady.openDrawer(Gravity.START) }
                         else { trybMoj(k); pokazSuwaki(); if (player == null) graj() else zastosujZaraz() }
                     })
                 }
+                przyciskiPieciolinii(l)
             }
             else -> {                               // dyrygent: jeden głos albo SATB
                 val podp = mapOf("S" to "sopran", "A" to "alt", "T" to "tenor", "B" to "bas", "K" to "akomp.")
@@ -472,8 +499,37 @@ class ProbaActivity : BazaActivity() {
                         if (player == null) graj() else zastosujZaraz()
                     })
                 }
+                przyciskiPieciolinii(l)
             }
         }
+    }
+
+    /** Chórzysta i dyrygent: pięciolinie złączone (2 głosy na pięciolinii) albo rozłączone (1 głos). */
+    private fun przyciskiPieciolinii(l: LinearLayout) {
+        if (!xmlTryb) return
+        l.addView(View(this), LinearLayout.LayoutParams(dp(this, 10), 1))
+        l.addView(okragly("2", "Pięciolinie złączone: dwa głosy na pięciolinii", widok == "zlaczone", "złączone") {
+            ustawWidok(if (widok == "zlaczone") "calosc" else "zlaczone")
+        })
+        l.addView(okragly("1", "Pięciolinie rozłączone: jeden głos na pięciolinii", widok == "rozdzielone", "rozłączone") {
+            ustawWidok(if (widok == "rozdzielone") "calosc" else "rozdzielone")
+        })
+    }
+
+    /** Organista, samo MIDI: akordy takt po takcie (z transpozycją), po 4 takty w wierszu. */
+    private var akordyMidi: List<List<Pair<Int, org.libercanticorum.core.Akordy.Akord>>>? = null
+    private fun odswiezAkordy() {
+        val t = akordyT ?: return
+        val pokaz = tryb == "organista" && akordyAuto && !xmlTryb
+        t.visibility = if (pokaz) View.VISIBLE else View.GONE
+        if (!pokaz) return
+        val b = baza ?: return
+        val ak = akordyMidi ?: runCatching { org.libercanticorum.core.Akordy.zMidi(b) }.getOrDefault(emptyList()).also { akordyMidi = it }
+        if (ak.isEmpty()) { t.text = "Nie udało się ułożyć akordów z tego pliku MIDI."; return }
+        val pl = Ustawienia.polskieAkordy(this)
+        val takty = ak.map { tk -> if (tk.isEmpty()) "%" else tk.joinToString(" ") { org.libercanticorum.core.Akordy.nazwa(it.second, transpozycja, pl) } }
+        t.text = "Akordy z głosów MIDI" + (if (transpozycja != 0) " (transpozycja ${MusicXml.opis(transpozycja)})" else "") + ":\n" +
+            takty.chunked(4).mapIndexed { i, w -> "%3d │ ".format(i * 4 + 1) + w.joinToString(" │ ") { it.padEnd(7) } }.joinToString("\n")
     }
 
     private fun zmienTryb(t: String) {
@@ -484,8 +540,8 @@ class ProbaActivity : BazaActivity() {
         dyrAktywny = -1
         glosnosc.keys.toList().forEach { glosnosc[it] = 100 }
         if (t == "chorzysta" && mojGlos() != null) trybMoj("glosniej")
-        budujGlosy(); budujUstawienia()
-        if (nowyWidok != widok) { widok = nowyWidok; przerysuj() } else zastosujZaraz()
+        budujGlosy(); budujUstawienia(); odswiezAkordy(); kolorujZakladki()
+        if (xmlTryb) { widok = nowyWidok; przerysuj() } else zastosujZaraz()
     }
 
     private fun ustawWidok(w: String) {
@@ -544,10 +600,16 @@ class ProbaActivity : BazaActivity() {
                 })
             }
             l.addView(naglowek("Nuty"))
-            l.addView(MaterialSwitch(this).apply {
+            if (tryb == "organista") l.addView(MaterialSwitch(this).apply {
                 text = "Jedna linia (melodia ze zwrotkami)"; isChecked = widok == "linia"
                 setOnCheckedChangeListener { _, c -> if ((widok == "linia") != c) ustawWidok(if (c) "linia" else "calosc") }
-            })
+            }) else {
+                val opcjeW = listOf("calosc" to "Jak w nutach", "zlaczone" to "Złączone (2 głosy na pięciolinii)",
+                    "rozdzielone" to "Rozłączone (1 głos na pięciolinii)", "linia" to "Jedna linia (melodia)")
+                opcjeW.forEach { (k, t) ->
+                    l.addView(przycisk((if (widok == k) "● " else "○ ") + t, if (widok == k) "tonalny" else "tekst") { if (widok != k) ustawWidok(k) })
+                }
+            }
             if (tryb == "organista") l.addView(MaterialSwitch(this).apply {
                 text = "Akordy – ułóż z czterogłosu, gdy ich nie ma"; isChecked = akordyAuto
                 setOnCheckedChangeListener { _, c -> if (akordyAuto != c) { akordyAuto = c; prefs.edit().putBoolean("akordy_auto", c).apply(); budujPasek(); przerysuj() } }
@@ -624,7 +686,7 @@ class ProbaActivity : BazaActivity() {
         transpozycja = (transpozycja + d).coerceIn(-6, 6)
         prefs.edit().putInt("t:$klucz", transpozycja).apply()
         budujUstawienia(); budujPasek()
-        przerysuj()
+        if (xmlTryb) przerysuj() else { odswiezAkordy(); zastosujZaraz() }
     }
 
     /** Nuty na nowo (transpozycja, widok, wielkość); MIDI głosów przychodzi potem samo (narysowano → midiGlosy). */
@@ -658,6 +720,7 @@ class ProbaActivity : BazaActivity() {
             brzmieniaGlosow = naGlos,
             brzmienieMoje = mojGlos()?.let { g -> brzmienieMoje.takeIf { it >= 0 }?.let { g.nr to it } },
             tempo = tempo, metronom = metronom,
+            transpozycja = if (xmlTryb) 0 else transpozycja,      // w nutach MusicXML transponuje Verovio
         )
     }
 
@@ -683,8 +746,8 @@ class ProbaActivity : BazaActivity() {
     private fun grajPauza() {
         val p = player
         when {
-            p != null && p.isPlaying -> { p.pause(); pauza = true; grajB.text = "▶" }
-            p != null && pauza -> { p.start(); pauza = false; grajB.text = "⏸" }
+            p != null && p.isPlaying -> { p.pause(); pauza = true; ikonaGraj(false) }
+            p != null && pauza -> { p.start(); pauza = false; ikonaGraj(true) }
             else -> graj()
         }
     }
@@ -706,7 +769,7 @@ class ProbaActivity : BazaActivity() {
                 start()
             }
             pauza = false; pauzaOd = 0
-            grajB.text = "⏸"
+            ikonaGraj(true)
             h.removeCallbacks(tik); h.post(tik)
         } catch (e: Exception) {
             stop()
@@ -721,17 +784,23 @@ class ProbaActivity : BazaActivity() {
         val l = skoki
         l.removeAllViews()
         fun maly(t: String, opis: String, wlaczony: Boolean = true, akcja: () -> Unit) = przycisk(t, "tekst") { akcja() }.apply {
-            textSize = 15f * ui; contentDescription = opis; isEnabled = wlaczony
-            minWidth = dp(context, (50 * ui).toInt()); minimumWidth = minWidth
+            textSize = 14f * ui; contentDescription = opis; isEnabled = wlaczony; isAllCaps = false
+            minWidth = dp(context, (44 * ui).toInt()); minimumWidth = minWidth; setPadding(dp(context, 4), 0, dp(context, 4), 0)
         }
         val sa = repetycje.size > 1
-        l.addView(maly("◁ rep.", "Do poprzedniej repetycji (powtarzanego fragmentu)", sa) { doRepetycji(-1) })
-        l.addView(maly("−$skokN", "$skokN taktów do tyłu", miary.size > 1) { skok(-skokN) })
-        l.addView(maly(if (petla) "🔁 pętla" else "↻ pętla", if (petla) "Pętla włączona – wyłącz" else "Pętla wyłączona – włącz") {
+        l.addView(maly("◁rep", "Do poprzedniej repetycji (powtarzanego fragmentu)", sa) { doRepetycji(-1) })
+        l.addView(maly("<<T", "$skokN taktów do tyłu", miary.size > 1) { skok(-skokN) })
+        l.addView(maly("<T", "Takt do tyłu", miary.size > 1) { skok(-1) })
+        l.addView(maly("", if (petla) "Pętla włączona – wyłącz" else "Pętla wyłączona – włącz") {
             petla = !petla; prefs.edit().putBoolean("petla", petla).apply(); budujSkoki()
-        }.apply { if (petla) setTextColor(kolorTrybu()) })
-        l.addView(maly("+$skokN", "$skokN taktów do przodu", miary.size > 1) { skok(skokN) })
-        l.addView(maly("rep. ▷", "Do następnej repetycji (powtarzanego fragmentu)", sa) { doRepetycji(1) })
+        }.apply {
+            setIconResource(R.drawable.fa_repeat); iconGravity = MaterialButton.ICON_GRAVITY_TEXT_START; iconPadding = 0
+            iconSize = dp(context, (20 * ui).toInt())
+            iconTint = ColorStateList.valueOf(if (petla) kolorTrybu() else ColorUtils.setAlphaComponent(kolor(MR.attr.colorOnSurface), 0x80))
+        })
+        l.addView(maly("T>", "Takt do przodu", miary.size > 1) { skok(1) })
+        l.addView(maly("T>>", "$skokN taktów do przodu", miary.size > 1) { skok(skokN) })
+        l.addView(maly("rep▷", "Do następnej repetycji (powtarzanego fragmentu)", sa) { doRepetycji(1) })
     }
 
     /** Miejsce w utworze w ms w tempie z pliku (niezależnie od ustawionego tempa). */
@@ -757,6 +826,8 @@ class ProbaActivity : BazaActivity() {
         if (cel == null) Toast.makeText(this, "To już ostatnia repetycja.", Toast.LENGTH_SHORT).show() else idzDo(cel)
     }
 
+    private fun ikonaGraj(gra: Boolean) = grajB.setIconResource(if (gra) R.drawable.fa_pause else R.drawable.fa_play)
+
     private fun naPoczatek() {
         val p = player
         if (p != null) { p.seekTo(0); web?.evaluateJavascript("kursor(0)", null) } else pauzaOd = 0
@@ -773,7 +844,7 @@ class ProbaActivity : BazaActivity() {
     private fun stop() {
         zwolnij()
         pauza = false; pauzaOd = 0
-        if (::grajB.isInitialized) grajB.text = "▶"
+        if (::grajB.isInitialized) ikonaGraj(false)
         web?.evaluateJavascript("kursor(-1)", null)
     }
 
@@ -792,7 +863,7 @@ class ProbaActivity : BazaActivity() {
     }
 
     override fun onPause() {
-        player?.let { if (it.isPlaying) { it.pause(); pauza = true; grajB.text = "▶" } }
+        player?.let { if (it.isPlaying) { it.pause(); pauza = true; ikonaGraj(false) } }
         super.onPause()
     }
 

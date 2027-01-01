@@ -140,6 +140,7 @@ class MainActivity : BazaActivity() {
             3 -> MaterialAlertDialogBuilder(this).setTitle("Liber Canticorum").setMessage(
                 "Wolny śpiewnik dla wspólnot – na telefon i tablet organisty, dyrygenta i chórzysty.\n\n" +
                     "Wersja ${packageManager.getPackageInfo(packageName, 0).versionName}. Licencja GPL-3.0.\n\n" +
+                    "Nuty rysuje Verovio (LGPL-3.0). Ikony: Font Awesome Free (CC BY 4.0, fontawesome.com).\n\n" +
                     "Aplikacja nie ma żadnych uprawnień: widzi tylko pliki, które sam otworzysz. Nuty i nagrania " +
                     "zostają w pamięci aplikacji i nie trafiają do kopii zapasowej w chmurze."
             ).setPositiveButton("OK", null).show()

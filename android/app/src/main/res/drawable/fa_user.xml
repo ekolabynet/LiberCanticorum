@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Font Awesome Free 7.3.1 – „user” (ikona: CC BY 4.0, https://fontawesome.com/license/free) -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="21dp" android:height="24dp"
+    android:viewportWidth="448" android:viewportHeight="512">
+    <path android:fillColor="#FFFFFFFF" android:pathData="M224 248a120 120 0 1 0 0-240 120 120 0 1 0 0 240zm-29.7 56C95.8 304 16 383.8 16 482.3 16 498.7 29.3 512 45.7 512l356.6 0c16.4 0 29.7-13.3 29.7-29.7 0-98.5-79.8-178.3-178.3-178.3l-59.4 0z" />
+</vector>

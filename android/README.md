@@ -8,6 +8,18 @@ i nauki. Działa bez internetu.
 Kolejne wersje z GitHuba instalują się na poprzednią bez odinstalowywania (od budowania ze stałym kluczem, styczeń 2027).
 Odcisk klucza jest w podsumowaniu każdego budowania w zakładce Actions.
 
+## Wersja 0.8.0: ikony, pięciolinie złączone / rozłączone, akordy wszędzie, skoki o takt
+
+- **Ikony** (monochromatyczne, Font Awesome Free – CC BY 4.0): chórzysta (mój głos, mój głośniej, tylko mój,
+  bez mojego, SATB) i odtwarzacz (panel, na początek, graj / pauza, stop, ustawienia, pętla).
+- **Zakładki widoków u góry w kolorach ich przycisków** (organista złoty, chórzysta morski, dyrygent bordo).
+- **Odtwarzacz:** ◁rep · <<T · <T · pętla · T> · T>> · rep▷ – skok o N taktów (<<T, T>>), o jeden takt (<T, T>)
+  i do repetycji.
+- **Chórzysta i dyrygent: pięciolinie** – **2** złączone (2 głosy na pięciolinii: S+A, T+B) albo **1** rozłączone
+  (1 głos na pięciolinii); w Ustawieniach także „jak w nutach” i jedna linia.
+- **Organista – akordy wszędzie:** w całych nutach (nad pierwszą partią śpiewaną), w jednej linii i **dla samego
+  MIDI**: tabela akordów takt po takcie nad nutami PDF, z transpozycją ♭ / ♯ (transpozycja zmienia też odsłuch MIDI).
+
 ## Wersja 0.7.2: pętla, skoki o takty i do repetycji
 
 - Drugi rząd przycisków odtwarzacza: **◁ rep.** · **−N** · **↻ pętla** · **+N** · **rep. ▷**

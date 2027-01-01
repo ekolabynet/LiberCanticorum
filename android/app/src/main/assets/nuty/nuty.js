@@ -4,6 +4,7 @@
 // Odsłuch i kursor: MIDI z głosów rozdzielonych według zapisu w pliku (partia, pięciolinia, głos).
 "use strict";
 let tk = null, tkM = null, xmlCaly = "", dok = null, xmlLinia = null, xmlLiniaBez = null, xmlGlosy = null, nazwyGlosow = [];
+let xmlZlaczone = null, xmlCaloscA = null;
 const INTERWAL = {1:"m2",2:"M2",3:"m3",4:"M3",5:"P4",6:"A4"};
 const BEMOL = [0xEA64, 0xE260, 0xED60];
 const AKOMP = /organ|organy|piano|fortepian|akomp|accomp|keyboard|klawisz|harmonium|fisharmon|pf\b|org\b/i;
@@ -253,6 +254,88 @@ function dopiszAkordy(d, mel) {
   });
 }
 
+// ---------- pięciolinie złączone (2 głosy na pięciolinii) ----------
+
+function ustawGlos(n, nr, trzonek) {
+  let v = pierwsze(n, "voice");
+  if (!v) { v = n.ownerDocument.createElement("voice"); const typ = pierwsze(n, "type"); n.insertBefore(v, typ || null); }
+  v.textContent = nr;
+  if (pierwsze(n, "rest")) return;
+  let st = pierwsze(n, "stem");
+  if (!st) { st = n.ownerDocument.createElement("stem"); const po = pierwsze(n, "notehead") || pierwsze(n, "staff") || pierwsze(n, "beam") || pierwsze(n, "notations") || pierwsze(n, "lyric"); n.insertBefore(st, po || null); }
+  st.textContent = trzonek;
+}
+
+/** Dwie partie jednogłosowe → jedna pięciolinia z głosem 1 (trzonki w górę) i 2 (w dół). */
+function zlacz(w, gora, dol, nazwa, basowy) {
+  const div = p => parseFloat((p.querySelector("divisions") || {}).textContent) || 1;
+  const k = div(gora) / div(dol);
+  if (Math.abs(k - Math.round(k)) > 1e-9 || k < 1) return null;      // inne podziały – nie łączymy
+  const p = gora.cloneNode(true);
+  const mD = dzieci(dol, "measure");
+  dzieci(p, "measure").forEach((m, i) => {
+    let dl = 0;
+    for (const el of m.children) {
+      if (el.tagName === "note") { if (!pierwsze(el, "chord") && !pierwsze(el, "grace")) dl += parseFloat(tekstZ(el, "duration")) || 0; ustawGlos(el, "1", "up"); }
+      else if (el.tagName === "forward") dl += parseFloat(tekstZ(el, "duration")) || 0;
+      else if (el.tagName === "backup") dl -= parseFloat(tekstZ(el, "duration")) || 0;
+    }
+    if (basowy) dzieci(m, "attributes").forEach(a => dzieci(a, "clef").forEach(c => {
+      c.innerHTML = "<sign>F</sign><line>4</line>";
+    }));
+    const m2 = mD[i];
+    if (!m2) return;
+    const bk = w.createElement("backup"); const bd = w.createElement("duration"); bd.textContent = Math.round(dl); bk.appendChild(bd);
+    m.appendChild(bk);
+    for (const el of m2.children) {
+      if (el.tagName !== "note" && el.tagName !== "forward") continue;
+      const c = el.cloneNode(true);
+      const d = pierwsze(c, "duration"); if (d) d.textContent = Math.round((parseFloat(d.textContent) || 0) * k);
+      if (c.tagName === "note") { dzieci(c, "lyric").forEach(l => l.remove()); ustawGlos(c, "2", "down"); }
+      else { const v = pierwsze(c, "voice") || c.appendChild(w.createElement("voice")); v.textContent = "2"; }
+      m.appendChild(c);
+    }
+  });
+  p.setAttribute("id", p.getAttribute("id") + "_zl");
+  return {p, nazwa};
+}
+
+/** Czterogłos na dwóch pięcioliniach: S+A (wiolinowa), T+B (basowa); akompaniament bez zmian. */
+function zlaczone() {
+  if (xmlGlosy === null) xmlGlosy = dok ? podzielone(dok) : xmlCaly;
+  const w = parsuj(xmlGlosy);
+  if (!w) return xmlCaly;
+  const spis = w.getElementsByTagName("part-list")[0];
+  const czesci = [...w.getElementsByTagName("part")];
+  const nazwaP = p => { const sp = [...spis.getElementsByTagName("score-part")].find(s => s.getAttribute("id") === p.getAttribute("id")); return sp ? tekstZ(sp, "part-name") : ""; };
+  const spiew = czesci.filter(p => !/^Akompaniament/.test(nazwaP(p)));
+  if (spiew.length !== 4) return xmlCaly;
+  const g = zlacz(w, spiew[0], spiew[1], "Sopran, Alt", false), d = zlacz(w, spiew[2], spiew[3], "Tenor, Bas", true);
+  if (!g || !d) return xmlCaly;
+  const akomp = czesci.filter(p => !spiew.includes(p));
+  [...spis.getElementsByTagName("score-part")].forEach(s => s.remove());
+  czesci.forEach(p => p.remove());
+  [[g.p, g.nazwa], [d.p, d.nazwa]].concat(akomp.map(p => [p, nazwaP(p)])).forEach(([p, n]) => {
+    const sp = w.createElement("score-part"); sp.setAttribute("id", p.getAttribute("id"));
+    const pn = w.createElement("part-name"); pn.textContent = n; sp.appendChild(pn); spis.appendChild(sp);
+    w.documentElement.appendChild(p);
+  });
+  return serial(w);
+}
+
+/** Całe nuty z akordami ułożonymi z czterogłosu nad pierwszą partią śpiewaną (gdy w nutach ich nie ma). */
+function caloscZAkordami() {
+  if (!dok || dok.getElementsByTagName("harmony").length) return xmlCaly;
+  const w = dok.cloneNode(true);
+  const spis = w.getElementsByTagName("part-list")[0];
+  const nazwa = p => { const sp = spis && [...spis.getElementsByTagName("score-part")].find(s => s.getAttribute("id") === p.getAttribute("id")); return sp ? tekstZ(sp, "part-name") : ""; };
+  const czesci = [...w.getElementsByTagName("part")];
+  const p0 = czesci.find(p => glosyPartii(p).length && !czyAkompaniament(p, nazwa(p)));
+  if (!p0) return xmlCaly;
+  dopiszAkordy(dok, p0);
+  return serial(w);
+}
+
 // ---------- rysowanie ----------
 
 /** Polskie nazwy akordów: B → H, B♭ (znak albo „Bb”) → B. Także bas po ukośniku (C/B → C/H). */
@@ -274,7 +357,12 @@ function polskie(kontener) {
 function opcje() { try { return JSON.parse(LC.opcje()); } catch (e) { return {}; } }
 
 function wyswietlany(o) {
-  if (o.widok !== "linia") return xmlCaly;
+  if (o.widok === "rozdzielone") { if (xmlGlosy === null) xmlGlosy = dok ? podzielone(dok) : xmlCaly; return xmlGlosy; }
+  if (o.widok === "zlaczone") { if (xmlZlaczone === null) xmlZlaczone = zlaczone(); return xmlZlaczone; }
+  if (o.widok !== "linia") {
+    if (o.akordy === true) { if (xmlCaloscA === null) xmlCaloscA = caloscZAkordami(); return xmlCaloscA; }
+    return xmlCaly;
+  }
   const zA = o.akordy !== false;
   if (zA) { if (xmlLinia === null) xmlLinia = linia(dok, true); return xmlLinia; }
   if (xmlLiniaBez === null) xmlLiniaBez = linia(dok, false); return xmlLiniaBez;

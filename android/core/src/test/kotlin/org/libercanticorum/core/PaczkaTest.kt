@@ -346,3 +346,34 @@ class MiaryTest {
         assertEquals(listOf(0L, 2000L), m.miaryMs())
     }
 }
+
+class AkordyTest {
+    @Test fun nazwyITranspozycja() {
+        assertEquals("G", Akordy.nazwa(Akordy.rozpoznaj(listOf(43, 59, 62, 67))!!))
+        assertEquals("D7", Akordy.nazwa(Akordy.rozpoznaj(listOf(38, 60, 66, 69))!!))
+        assertEquals("Am", Akordy.nazwa(Akordy.rozpoznaj(listOf(45, 60, 64, 69))!!))
+        assertEquals("C/E", Akordy.nazwa(Akordy.rozpoznaj(listOf(40, 60, 67, 72))!!))
+        val g = Akordy.rozpoznaj(listOf(43, 59, 62))!!
+        assertEquals("H", Akordy.nazwa(g, 4))                  // G + 4 półtony = H (po polsku)
+        assertEquals("B", Akordy.nazwa(g, 3))                  // B♭ po polsku to B
+        assertEquals("Bb", Akordy.nazwa(g, 3, polskie = false))
+        assertNull(Akordy.rozpoznaj(listOf(60, 72)))
+    }
+
+    @Test fun zMidiCzteroglosu() {
+        // 4 głosy (osobne ścieżki), 4/4: G | C | D | G – po jednym akordzie na takt (całe nuty)
+        fun sc(nazwa: String, wys: List<Int>): ByteArray {
+            var e = byteArrayOf(0, 0xFF.toByte(), 3, nazwa.length.toByte()) + nazwa.toByteArray()
+            for (w in wys) e += byteArrayOf(0, 0x90.toByte(), w.toByte(), 80, 0x8F.toByte(), 0x00, 0x80.toByte(), w.toByte(), 0)   // 1920 = cała nuta
+            e += byteArrayOf(0, 0xFF.toByte(), 0x2F, 0)
+            return "MTrk".toByteArray() + java.nio.ByteBuffer.allocate(4).putInt(e.size).array() + e
+        }
+        val plik = "MThd".toByteArray() + byteArrayOf(0, 0, 0, 6, 0, 1, 0, 4, 1, 0xE0.toByte()) +
+            sc("S", listOf(71, 72, 74, 71)) + sc("A", listOf(67, 67, 66, 67)) + sc("T", listOf(62, 64, 57, 62)) + sc("B", listOf(43, 48, 50, 43))
+        val ak = Akordy.zMidi(Midi.czytaj(plik))
+        assertEquals(listOf("G", "C", "D", "G"), ak.map { t -> t.joinToString(" ") { Akordy.nazwa(it.second) } })
+        // transpozycja w zapisie MIDI
+        val z = Midi.czytaj(Midi.czytaj(plik).zapisz(Midi.Ustaw(transpozycja = 2)))
+        assertEquals(listOf("A", "D", "E", "A"), Akordy.zMidi(z).map { t -> t.joinToString(" ") { Akordy.nazwa(it.second) } })
+    }
+}

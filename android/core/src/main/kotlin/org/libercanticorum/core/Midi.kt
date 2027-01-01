@@ -23,7 +23,34 @@ class Midi private constructor(val format: Int, val division: Int, private val t
         val brzmieniaGlosow: Map<Int, Int> = emptyMap(),   // nr głosu → brzmienie (zestaw, np. flet / puzon / kontrabas)
         val tempo: Double = 1.0,
         val metronom: Boolean = false,
+        val transpozycja: Int = 0,                     // półtony (perkusja bez zmian)
     )
+
+    /** Nuta z czasem (takty zegara od początku) – do akordów. */
+    data class Nuta(val start: Long, val koniec: Long, val wys: Int, val kanal: Int)
+
+    fun nuty(): List<Nuta> {
+        val out = ArrayList<Nuta>()
+        for (t in tracks) {
+            var czas = 0L
+            val wl = HashMap<Pair<Int, Int>, ArrayDeque<Long>>()
+            for (e in t) {
+                czas += e.delta
+                val st = e.b[0].toInt() and 0xFF
+                if (st < 0x80 || st >= 0xF0 || e.b.size < 3) continue
+                val ch = st and 0x0F; val typ = st and 0xF0; val w = e.b[1].toInt()
+                if (typ == 0x90 && e.b[2] != 0.toByte()) wl.getOrPut(ch to w) { ArrayDeque() }.addLast(czas)
+                else if (typ == 0x80 || typ == 0x90) wl[ch to w]?.removeFirstOrNull()?.let { s -> out += Nuta(s, czas, w, ch) }
+            }
+        }
+        return out.sortedBy { it.start }
+    }
+
+    /** Metrum z początku pliku: (licznik, wykładnik mianownika – 2 to ćwierćnuta). */
+    fun metrum(): Pair<Int, Int> {
+        val ts = tracks.asSequence().flatten().firstOrNull { it.b.size >= 5 && it.b[0] == 0xFF.toByte() && it.b[1] == 0x58.toByte() }
+        return (ts?.let { (it.b[3].toInt() and 0xFF).coerceIn(1, 32) } ?: 4) to (ts?.let { (it.b[4].toInt() and 0xFF).coerceIn(0, 6) } ?: 2)
+    }
 
     val glosy: List<Glos> = rozpoznaj()
 
@@ -258,6 +285,8 @@ class Midi private constructor(val format: Int, val division: Int, private val t
         val typ = s and 0xF0
         val nk = kanal[ti to ch] ?: ch
         val b = e.b.copyOf().also { it[0] = (typ or nk).toByte() }
+        if (u.transpozycja != 0 && nk != 9 && (typ == 0x90 || typ == 0x80 || typ == 0xA0) && b.size >= 3)
+            b[1] = ((b[1].toInt() + u.transpozycja).coerceIn(0, 127)).toByte()
         if (typ == 0xB0 && b.size >= 3 && b[1].toInt() == 7) return null                          // głośność – nasza
         if ((u.brzmienie != null || u.brzmieniaGlosow.isNotEmpty() || u.brzmienieMoje != null) && nk != 9 && (typ == 0xC0 || (typ == 0xB0 && (b[1].toInt() == 0 || b[1].toInt() == 32)))) return null
         out += Zd(d, b)
