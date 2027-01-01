@@ -177,6 +177,20 @@ class Midi private constructor(val format: Int, val division: Int, private val t
         return Midi(1, division, sciezki)
     }
 
+    /** Początki taktów w ms (tempo i metrum z początku pliku) – do skoków o takty w odtwarzaczu. */
+    fun miaryMs(): List<Long> {
+        if (division <= 0) return emptyList()
+        val wszystkie = tracks.asSequence().flatten()
+        val tempo = wszystkie.firstOrNull { it.b.size >= 6 && it.b[0] == 0xFF.toByte() && it.b[1] == 0x51.toByte() }
+            ?.let { ((it.b[3].toInt() and 0xFF) shl 16) or ((it.b[4].toInt() and 0xFF) shl 8) or (it.b[5].toInt() and 0xFF) } ?: 500000
+        val ts = wszystkie.firstOrNull { it.b.size >= 5 && it.b[0] == 0xFF.toByte() && it.b[1] == 0x58.toByte() }
+        val licznik = ts?.let { (it.b[3].toInt() and 0xFF).coerceIn(1, 32) } ?: 4
+        val mianownik = ts?.let { (it.b[4].toInt() and 0xFF).coerceIn(0, 6) } ?: 2
+        val takt = (division.toLong() * 4 * licznik shr mianownik).coerceAtLeast(1)
+        val koniec = tracks.maxOfOrNull { t -> t.sumOf { it.delta } } ?: 0L
+        return (0 until ((koniec + takt - 1) / takt).coerceIn(1, 5000)).map { it * takt * tempo / division / 1000 }
+    }
+
     /** Nowy plik MIDI z ustawieniami [u]. */
     fun zapisz(u: Ustaw): ByteArray {
         // nowy kanał dla każdego głosu (perkusja zostaje na 10.)

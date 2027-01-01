@@ -318,6 +318,35 @@ function midiGlosy() {
   LC.glosy(tkM.renderToMIDI());
 }
 
+/** Takty i repetycje w ms (tempo z pliku): {miary: [...], repetycje: [...]} – do skoków w odtwarzaczu. */
+function takty() {
+  if (!tk || !dok) { LC.takty("{}"); return; }
+  let mapaT = [];
+  try { mapaT = tk.renderToTimemap({includeMeasures: true}) || []; } catch (e) { mapaT = []; }
+  const punkty = mapaT.filter(w => typeof w.qstamp === "number" && typeof w.tstamp === "number").map(w => [w.qstamp, w.tstamp]);
+  const naMs = q => {                          // ćwierćnuty → ms (interpolacja po mapie czasów)
+    if (!punkty.length) return q * 500;
+    let a = punkty[0];
+    for (const b of punkty) { if (b[0] >= q) { if (b[0] === a[0]) return b[1]; return a[1] + (b[1] - a[1]) * (q - a[0]) / (b[0] - a[0]); } a = b; }
+    const z = punkty[punkty.length - 1]; return z[1] + (q - z[0]) * 500;
+  };
+  const p0 = dok.getElementsByTagName("part")[0];
+  if (!p0) { LC.takty("{}"); return; }
+  const {takty: tt} = czasy(p0);
+  const miary = tt.map(t => Math.round(naMs(t.start)));
+  const rep = new Set([0]);
+  dzieci(p0, "measure").forEach((m, i) => {
+    dzieci(m, "barline").forEach(b => {
+      const r = pierwsze(b, "repeat"), e = pierwsze(b, "ending");
+      if (r && r.getAttribute("direction") === "forward") rep.add(i);
+      if (r && r.getAttribute("direction") === "backward" && i + 1 < tt.length) rep.add(i + 1);
+      if (e && e.getAttribute("type") === "start") rep.add(i);
+    });
+    if (m.querySelector("direction-type > segno, direction-type > coda")) rep.add(i);
+  });
+  LC.takty(JSON.stringify({miary, repetycje: [...rep].sort((a, b) => a - b).map(i => miary[i]).filter(x => x !== undefined)}));
+}
+
 /** Kursor: podświetla nuty grające w chwili [ms] (czas utworu w tempie z pliku) i przewija do nich. */
 let grajace = [], mapa = null;
 function nutyZMapy(ms) {

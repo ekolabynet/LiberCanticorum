@@ -8,6 +8,15 @@ i nauki. Działa bez internetu.
 Kolejne wersje z GitHuba instalują się na poprzednią bez odinstalowywania (od budowania ze stałym kluczem, styczeń 2027).
 Odcisk klucza jest w podsumowaniu każdego budowania w zakładce Actions.
 
+## Wersja 0.7.2: pętla, skoki o takty i do repetycji
+
+- Drugi rząd przycisków odtwarzacza: **◁ rep.** · **−N** · **↻ pętla** · **+N** · **rep. ▷**
+  - **−N / +N** – skok o N taktów (N ustawisz w ⚙ Ustawieniach, 1–16; domyślnie 4);
+  - **◁ rep. / rep. ▷** – do poprzedniego / następnego powtarzanego fragmentu (znaki repetycji, volty, segno i coda
+    w nutach MusicXML; dotknięte dwa razy cofa dalej);
+  - **pętla** – utwór gra w kółko (zapamiętane).
+- W samym MIDI takty liczone z metrum i tempa z początku pliku; repetycji tam nie ma.
+
 ## Wersja 0.7.1: symbole z podpisami, 1 linia w nutach wielopięcioliniowych, filtry
 
 - Okrągłe przyciski we wszystkich widokach: **symbol i mały podpis pod spodem**, pasek wyśrodkowany.

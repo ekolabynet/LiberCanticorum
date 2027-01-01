@@ -83,6 +83,11 @@ class ProbaActivity : BazaActivity() {
     private var ui = 1f                       // wielkość przycisków (0,8–1,5)
     private lateinit var pasekTrybu: LinearLayout
     private var dyrAktywny = -1               // dyrygent: który głos sam (−1 – SATB)
+    private var miary: List<Long> = emptyList()      // początki taktów (ms, tempo z pliku)
+    private var repetycje: List<Long> = emptyList()  // początki fragmentów powtarzanych
+    private var petla = false
+    private var skokN = 4
+    private lateinit var skoki: LinearLayout
     private var skala = 45
 
     // odtwarzanie
@@ -140,6 +145,8 @@ class ProbaActivity : BazaActivity() {
         widok = prefs.getString("widok:$tryb", if (tryb == "organista") "linia" else "calosc") ?: "calosc"
         akordyAuto = prefs.getBoolean("akordy_auto", true)
         ui = prefs.getFloat("ui", 1f).coerceIn(0.8f, 1.5f)
+        petla = prefs.getBoolean("petla", false)
+        skokN = prefs.getInt("skok", 4).coerceIn(1, 16)
         skala = prefs.getInt("skala", 45)
         nazwy = HashMap(runCatching { JSONObject(prefs.getString("nazwy:$klucz", "{}") ?: "{}").let { j -> j.keys().asSequence().associate { it.toInt() to j.getString(it) } } }.getOrDefault(emptyMap()))
         rozdziel = if (prefs.contains("roz:$klucz")) prefs.getBoolean("roz:$klucz", false) else null
@@ -188,6 +195,8 @@ class ProbaActivity : BazaActivity() {
             setBackgroundColor(kolor(MR.attr.colorSurfaceContainer))
             setPadding(dp(context, 8), 0, dp(context, 8), dp(context, 4))
             addView(LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL; addView(pasek, LinearLayout.LayoutParams(0, -2, 1f)); addView(czasT) })
+            skoki = LinearLayout(context).apply { gravity = Gravity.CENTER }
+            addView(skoki, LinearLayout.LayoutParams(-1, -2))
             addView(LinearLayout(context).apply {
                 gravity = Gravity.CENTER
                 addView(ikona("🎚", "Panel głosów") { szuflady.openDrawer(Gravity.START) })
@@ -234,6 +243,7 @@ class ProbaActivity : BazaActivity() {
         setContentView(szuflady)
         budujUstawienia()
         budujPasek()
+        budujSkoki()
         if (!xmlTryb) przygotujGlosy()
         else panelGlosy.addView(tekst("Przygotowuję głosy z nut…", MR.style.TextAppearance_Material3_BodyMedium, MR.attr.colorOnSurfaceVariant))
     }
@@ -286,7 +296,13 @@ class ProbaActivity : BazaActivity() {
             .put("transpozycja", transpozycja).put("widok", widok).put("akordy", akordyAuto).put("skala", skala)
             .put("polskie", Ustawienia.polskieAkordy(this@ProbaActivity)).toString()
         @JavascriptInterface fun narysowano(strony: Int, akordy: Int, pieciolinie: Int) =
-            runOnUiThread { web?.evaluateJavascript("midiGlosy()", null) }
+            runOnUiThread { web?.evaluateJavascript("midiGlosy(); takty()", null) }
+        @JavascriptInterface fun takty(json: String) {
+            val j = runCatching { JSONObject(json) }.getOrNull() ?: return
+            fun lista(n: String) = j.optJSONArray(n)?.let { a -> (0 until a.length()).map { a.getLong(it) } } ?: emptyList()
+            val m = lista("miary"); val r = lista("repetycje")
+            runOnUiThread { miary = m; repetycje = r; budujSkoki() }
+        }
         @JavascriptInterface fun blad(e: String) = runOnUiThread {
             Toast.makeText(this@ProbaActivity, "Nie udało się narysować nut ($e).", Toast.LENGTH_LONG).show()
         }
@@ -320,6 +336,7 @@ class ProbaActivity : BazaActivity() {
         val b = baza ?: return
         val dziel = rozdziel ?: b.doRozdzielenia()
         val nowe = if (dziel) runCatching { b.rozdzielone() }.getOrDefault(b) else b
+        if (!xmlTryb) { miary = runCatching { b.miaryMs() }.getOrDefault(emptyList()); budujSkoki() }
         val zmianaUkladu = midi?.glosy?.map { it.nazwa } != nowe.glosy.map { it.nazwa }
         midi = nowe
         if (zmianaUkladu || glosnosc.isEmpty()) {
@@ -556,6 +573,12 @@ class ProbaActivity : BazaActivity() {
             contentDescription = "Tempo w procentach"
             addOnChangeListener { _, v, fromUser -> if (fromUser) zmienTempo(v / 100.0) }
         })
+        l.addView(naglowek("Skok o takty: $skokN").also { nag -> l.tag = nag })
+        l.addView(Slider(this).apply {
+            valueFrom = 1f; valueTo = 16f; stepSize = 1f; value = skokN.toFloat()
+            contentDescription = "Skok o tyle taktów"
+            addOnChangeListener { _, v, fromUser -> if (fromUser) { skokN = v.toInt(); prefs.edit().putInt("skok", skokN).apply(); (l.tag as? TextView)?.text = "Skok o takty: $skokN"; budujSkoki() } }
+        })
         l.addView(MaterialSwitch(this).apply {
             text = "Metronom (perkusja)"; isChecked = metronom
             setOnCheckedChangeListener { _, c -> metronom = c; prefs.edit().putBoolean("metronom", c).apply(); zastosujZaraz() }
@@ -677,7 +700,7 @@ class ProbaActivity : BazaActivity() {
         try {
             player = MediaPlayer().apply {
                 setDataSource(f.absolutePath)
-                setOnCompletionListener { stop() }
+                setOnCompletionListener { if (petla) start(0) else stop() }
                 prepare()
                 if (odMs > 0) seekTo(odMs.toInt())
                 start()
@@ -689,6 +712,49 @@ class ProbaActivity : BazaActivity() {
             stop()
             Toast.makeText(this, "Nie udało się odtworzyć: ${e.message}", Toast.LENGTH_LONG).show()
         }
+    }
+
+    // ---------- skoki: o N taktów, do repetycji; pętla ----------
+
+    private fun budujSkoki() {
+        if (!::skoki.isInitialized) return
+        val l = skoki
+        l.removeAllViews()
+        fun maly(t: String, opis: String, wlaczony: Boolean = true, akcja: () -> Unit) = przycisk(t, "tekst") { akcja() }.apply {
+            textSize = 15f * ui; contentDescription = opis; isEnabled = wlaczony
+            minWidth = dp(context, (50 * ui).toInt()); minimumWidth = minWidth
+        }
+        val sa = repetycje.size > 1
+        l.addView(maly("◁ rep.", "Do poprzedniej repetycji (powtarzanego fragmentu)", sa) { doRepetycji(-1) })
+        l.addView(maly("−$skokN", "$skokN taktów do tyłu", miary.size > 1) { skok(-skokN) })
+        l.addView(maly(if (petla) "🔁 pętla" else "↻ pętla", if (petla) "Pętla włączona – wyłącz" else "Pętla wyłączona – włącz") {
+            petla = !petla; prefs.edit().putBoolean("petla", petla).apply(); budujSkoki()
+        }.apply { if (petla) setTextColor(kolorTrybu()) })
+        l.addView(maly("+$skokN", "$skokN taktów do przodu", miary.size > 1) { skok(skokN) })
+        l.addView(maly("rep. ▷", "Do następnej repetycji (powtarzanego fragmentu)", sa) { doRepetycji(1) })
+    }
+
+    /** Miejsce w utworze w ms w tempie z pliku (niezależnie od ustawionego tempa). */
+    private fun terazMs(): Long = player?.runCatching { (currentPosition * tempo).toLong() }?.getOrNull() ?: (pauzaOd * tempo).toLong()
+
+    private fun idzDo(msUtworu: Long) {
+        val cel = (msUtworu / tempo).toLong().coerceAtLeast(0)
+        val p = player
+        if (p != null) { p.seekTo(cel.toInt()); web?.evaluateJavascript("kursor($msUtworu)", null) }
+        else { pauzaOd = cel; graj() }
+    }
+
+    private fun skok(d: Int) {
+        if (miary.size < 2) return
+        val t = terazMs()
+        val i = miary.indexOfLast { it <= t + 60 }.coerceAtLeast(0)
+        idzDo(miary[(i + d).coerceIn(0, miary.size - 1)])
+    }
+
+    private fun doRepetycji(kier: Int) {
+        val t = terazMs()
+        val cel = if (kier < 0) repetycje.lastOrNull { it < t - 1500 } ?: 0L else repetycje.firstOrNull { it > t + 200 }
+        if (cel == null) Toast.makeText(this, "To już ostatnia repetycja.", Toast.LENGTH_SHORT).show() else idzDo(cel)
     }
 
     private fun naPoczatek() {

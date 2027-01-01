@@ -334,3 +334,15 @@ class AkompaniamentTest {
         assertEquals(2, m.rozdzielone().glosy.size)
     }
 }
+
+class MiaryTest {
+    @Test fun poczatkiTaktow() {
+        // 4 ćwierćnuty (480 taktów zegara), 4/4, tempo domyślne 120 – jeden takt = 2000 ms; dwa takty
+        val ev = ArrayList<Byte>()
+        repeat(8) { ev.addAll(listOf(0, 0x90.toByte(), 60, 80, 0x83.toByte(), 0x60, 0x80.toByte(), 60, 0)) }
+        ev.addAll(listOf(0, 0xFF.toByte(), 0x2F, 0))
+        val tr = "MTrk".toByteArray() + java.nio.ByteBuffer.allocate(4).putInt(ev.size).array() + ev.toByteArray()
+        val m = Midi.czytaj("MThd".toByteArray() + byteArrayOf(0, 0, 0, 6, 0, 0, 0, 1, 1, 0xE0.toByte()) + tr)
+        assertEquals(listOf(0L, 2000L), m.miaryMs())
+    }
+}
