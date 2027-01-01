@@ -12,8 +12,8 @@ android {
         applicationId = "org.libercanticorum.app"
         minSdk = 26
         targetSdk = 34      // 35 wymusza rysowanie pod paskami systemu (Android 15) – na razie bez tego
-        versionCode = 6
-        versionName = "0.5.0"
+        versionCode = 7
+        versionName = "0.6.0"
     }
 
     // Stały klucz wersji testowej z GitHuba (ścieżka w LC_DEBUG_KEYSTORE), żeby kolejne wersje
@@ -48,4 +48,5 @@ dependencies {
     // Material 3 (wygląd) i AppCompat – biblioteki Google na licencji Apache 2.0, bez uprawnień i bez usług Google Play
     implementation("com.google.android.material:material:1.12.0")
     implementation("androidx.appcompat:appcompat:1.7.0")
+    implementation("androidx.drawerlayout:drawerlayout:1.2.0")      // panele boczne w oknie nut (Apache 2.0)
 }

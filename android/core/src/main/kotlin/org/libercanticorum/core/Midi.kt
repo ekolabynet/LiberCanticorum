@@ -20,6 +20,7 @@ class Midi private constructor(val format: Int, val division: Int, private val t
         val glosnosc: Map<Int, Int> = emptyMap(),
         val brzmienie: Int? = null,
         val brzmienieMoje: Pair<Int, Int>? = null,    // (nr głosu, brzmienie) – „mój głos” innym instrumentem
+        val brzmieniaGlosow: Map<Int, Int> = emptyMap(),   // nr głosu → brzmienie (zestaw, np. flet / puzon / kontrabas)
         val tempo: Double = 1.0,
         val metronom: Boolean = false,
     )
@@ -61,6 +62,106 @@ class Midi private constructor(val format: Int, val division: Int, private val t
         return wynik
     }
 
+    /** Ile wejść nut tego głosu to akordy (dwa głosy na jednej pięciolinii) – 0…1. */
+    fun akordy(g: Glos): Double {
+        val grupy = HashMap<Long, Int>()
+        var t = 0L
+        for (e in tracks[g.sciezka]) {
+            t += e.delta
+            val st = e.b[0].toInt() and 0xFF
+            if (st == (0x90 or g.kanal) && e.b.size >= 3 && e.b[2] != 0.toByte()) grupy[t] = (grupy[t] ?: 0) + 1
+        }
+        return if (grupy.isEmpty()) 0.0 else grupy.values.count { it >= 2 }.toDouble() / grupy.size
+    }
+
+    /** Czy warto rozdzielić głosy: któryś głos ma dużo akordów, a głosów melodycznych jest mniej niż 4. */
+    fun doRozdzielenia(): Boolean =
+        glosy.count { it.kanal != 9 } < 4 && glosy.any { it.kanal != 9 && akordy(it) > 0.3 }
+
+    /**
+     * Głosy zapisane po dwa na pięciolinii rozdzielone na górny i dolny (nowe ścieżki). W akordzie najwyższa nuta
+     * idzie do górnego, najniższa do dolnego; pojedyncza nuta – do obu (unisono). Gdy wyjdą 4 głosy – nazwy S, A, T, B.
+     */
+    fun rozdzielone(prog: Double = 0.3): Midi {
+        data class Abs(val t: Long, val b: ByteArray)
+        val wynik = ArrayList<MutableList<Abs>>()
+        val melodyczne = ArrayList<Int>()                  // indeksy ścieżek wyniku z nutami (do nazw)
+        tracks.forEachIndexed { ti, t ->
+            val dzielone = glosy.filter { it.sciezka == ti && it.kanal != 9 && akordy(it) > prog }.map { it.kanal }.toSet()
+            val zwykle = glosy.filter { it.sciezka == ti && it.kanal != 9 && it.kanal !in dzielone }
+            val baza = ArrayList<Abs>()
+            val gora = HashMap<Int, MutableList<Abs>>(); val dol = HashMap<Int, MutableList<Abs>>()
+            val abs = ArrayList<Abs>()
+            var czas = 0L
+            for (e in t) { czas += e.delta; abs += Abs(czas, e.b) }
+            // wejścia nut pogrupowane wg (kanał, chwila)
+            val grupy = abs.withIndex().filter { (_, a) ->
+                val st = a.b[0].toInt() and 0xFF
+                st and 0xF0 == 0x90 && (st and 0x0F) in dzielone && a.b.size >= 3 && a.b[2] != 0.toByte()
+            }.groupBy { (_, a) -> (a.b[0].toInt() and 0x0F) to a.t }
+            val cel = HashMap<Int, String>()                   // indeks zdarzenia → "g", "d", "gd"
+            val ostatnia = HashMap<Pair<Int, String>, Int>()
+            for ((klucz, lista) in grupy.entries.sortedBy { it.key.second }) {
+                val ch = klucz.first
+                val wg = lista.sortedByDescending { it.value.b[1].toInt() }
+                if (wg.size == 1) { cel[wg[0].index] = "gd"; continue }
+                cel[wg.first().index] = "g"; cel[wg.last().index] = "d"
+                for (m in wg.drop(1).dropLast(1)) {            // środkowe nuty – do głosu, który był bliżej
+                    val p = m.value.b[1].toInt()
+                    val dg = kotlin.math.abs(p - (ostatnia[ch to "g"] ?: p)); val dd = kotlin.math.abs(p - (ostatnia[ch to "d"] ?: p))
+                    cel[m.index] = if (dg <= dd) "g" else "d"
+                }
+                ostatnia[ch to "g"] = wg.first().value.b[1].toInt(); ostatnia[ch to "d"] = wg.last().value.b[1].toInt()
+            }
+            val wlaczone = HashMap<Pair<Int, Int>, ArrayDeque<String>>()   // (kanał, wysokość) → dokąd poszło włączenie
+            abs.forEachIndexed { i, a ->
+                val st = a.b[0].toInt() and 0xFF
+                val ch = st and 0x0F
+                if (st < 0xF0 && ch in dzielone) {
+                    val typ = st and 0xF0
+                    val wl = typ == 0x90 && a.b.size >= 3 && a.b[2] != 0.toByte()
+                    val wyl = typ == 0x80 || (typ == 0x90 && !wl)
+                    val dokad = when {
+                        wl -> (cel[i] ?: "gd").also { wlaczone.getOrPut(ch to a.b[1].toInt()) { ArrayDeque() }.addLast(it) }
+                        wyl -> wlaczone[ch to a.b[1].toInt()]?.removeFirstOrNull() ?: "gd"
+                        else -> "gd"                                 // program, głośność itp. – do obu
+                    }
+                    if ('g' in dokad) gora.getOrPut(ch) { ArrayList() } += a
+                    if ('d' in dokad) dol.getOrPut(ch) { ArrayList() } += a
+                } else baza += a
+            }
+            if (dzielone.isEmpty() || zwykle.isNotEmpty() || baza.any { (it.b[0].toInt() and 0xFF) < 0xF0 }) {
+                wynik += baza
+                if (zwykle.isNotEmpty()) melodyczne += wynik.size - 1
+            } else wynik += baza                                 // same meta (tempo, metrum) – zostają
+            for (ch in dzielone.sorted()) {
+                for (cz in listOf(gora[ch].orEmpty(), dol[ch].orEmpty())) {
+                    wynik += (listOf(Abs(0, byteArrayOf(0xFF.toByte(), 3, 0))) + cz).toMutableList()
+                    melodyczne += wynik.size - 1
+                }
+            }
+        }
+        // nazwy: ścieżki bez nazwy albo po podziale; przy 4 głosach – S, A, T, B wg wysokości
+        fun srednia(l: List<Abs>): Double = l.filter { (it.b[0].toInt() and 0xF0) == 0x90 && it.b.size >= 3 && it.b[2] != 0.toByte() }
+            .map { it.b[1].toInt() }.average().let { if (it.isNaN()) 0.0 else it }
+        val podzielone = melodyczne.filter { wynik[it].firstOrNull()?.let { a -> a.b.size == 3 && a.b[0] == 0xFF.toByte() && a.b[1] == 3.toByte() } == true }
+        val nazwy = HashMap<Int, String>()
+        if (melodyczne.size == 4) melodyczne.sortedByDescending { srednia(wynik[it]) }.forEachIndexed { i, ix -> nazwy[ix] = NAZWY.values.elementAt(i) }
+        else podzielone.forEachIndexed { i, ix -> nazwy[ix] = "Głos ${i + 1}" }
+        val sciezki = wynik.mapIndexed { ix, l ->
+            val nazwa = nazwy[ix]
+            var lista: List<Abs> = l
+            if (nazwa != null) {
+                val nb = nazwa.toByteArray()
+                val meta = Abs(0, byteArrayOf(0xFF.toByte(), 3) + vlqB(nb.size.toLong()) + nb)
+                lista = listOf(meta) + l.filterNot { it.b.size >= 2 && it.b[0] == 0xFF.toByte() && it.b[1] == 3.toByte() }
+            }
+            var poprz = 0L
+            lista.sortedBy { it.t }.map { a -> Zd(a.t - poprz, a.b).also { poprz = a.t } }
+        }
+        return Midi(1, division, sciezki)
+    }
+
     /** Nowy plik MIDI z ustawieniami [u]. */
     fun zapisz(u: Ustaw): ByteArray {
         // nowy kanał dla każdego głosu (perkusja zostaje na 10.)
@@ -77,7 +178,7 @@ class Midi private constructor(val format: Int, val division: Int, private val t
             for ((para, nk) in kanal) if (para.first == ti) {
                 val g = glosKanalu.getValue(nk)
                 val vol = (u.glosnosc[g.nr] ?: 100).coerceIn(0, 127)
-                val prog = if (u.brzmienieMoje?.first == g.nr) u.brzmienieMoje.second else u.brzmienie
+                val prog = if (u.brzmienieMoje?.first == g.nr) u.brzmienieMoje.second else u.brzmieniaGlosow[g.nr] ?: u.brzmienie
                 if (prog != null && nk != 9) start += Zd(0, byteArrayOf((0xC0 or nk).toByte(), prog.coerceIn(0, 127).toByte()))
                 start += Zd(0, byteArrayOf((0xB0 or nk).toByte(), 7, vol.toByte()))
             }
@@ -129,7 +230,7 @@ class Midi private constructor(val format: Int, val division: Int, private val t
         val nk = kanal[ti to ch] ?: ch
         val b = e.b.copyOf().also { it[0] = (typ or nk).toByte() }
         if (typ == 0xB0 && b.size >= 3 && b[1].toInt() == 7) return null                          // głośność – nasza
-        if (u.brzmienie != null && nk != 9 && (typ == 0xC0 || (typ == 0xB0 && (b[1].toInt() == 0 || b[1].toInt() == 32)))) return null
+        if ((u.brzmienie != null || u.brzmieniaGlosow.isNotEmpty() || u.brzmienieMoje != null) && nk != 9 && (typ == 0xC0 || (typ == 0xB0 && (b[1].toInt() == 0 || b[1].toInt() == 32)))) return null
         out += Zd(d, b)
         return false
     }
@@ -164,7 +265,15 @@ class Midi private constructor(val format: Int, val division: Int, private val t
         val BRZMIENIA = listOf(
             "Jak w pliku" to -1, "Chór „aaa”" to 52, "Chór „ooo”" to 53, "Organy kościelne" to 19, "Fisharmonia" to 20,
             "Fortepian" to 0, "Smyczki" to 48, "Skrzypce" to 40, "Wiolonczela" to 42, "Flet" to 73, "Obój" to 68,
-            "Klarnet" to 71, "Waltornia" to 60, "Trąbka" to 56, "Tuba" to 58,
+            "Klarnet" to 71, "Waltornia" to 60, "Trąbka" to 56, "Puzon" to 57, "Tuba" to 58, "Kontrabas" to 43,
+        )
+
+        /** Podstawowe zestawy brzmień: nazwa → brzmienie dla S, A, T, B (i pozostałych głosów: ostatnie). */
+        val ZESTAWY = listOf(
+            "Chór „aaa”" to listOf(52, 52, 52, 52),
+            "Flet, puzon i kontrabas" to listOf(73, 73, 57, 43),
+            "Organy kościelne" to listOf(19, 19, 19, 19),
+            "Fortepian" to listOf(0, 0, 0, 0),
         )
 
         fun rodzajZNazwy(n: String): String {

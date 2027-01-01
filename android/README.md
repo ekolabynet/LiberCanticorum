@@ -8,6 +8,19 @@ i nauki. Działa bez internetu.
 Kolejne wersje z GitHuba instalują się na poprzednią bez odinstalowywania (od budowania ze stałym kluczem, styczeń 2027).
 Odcisk klucza jest w podsumowaniu każdego budowania w zakładce Actions.
 
+## Wersja 0.6.0: jedno okno nut i próby – nuty na środku, panele z boków, kursor
+
+- **Na środku nuty** (MusicXML), **na dole odtwarzacz**: 🎚 ⏮ ▶/⏸ ⏹ ⚙ i pasek miejsca w utworze.
+- **Kursor:** podczas odtwarzania grające nuty (i sylaby) są podświetlone, nuty przewijają się same.
+- **Panel Głosy (z lewej, 🎚 albo przesunięcie od lewej krawędzi):** mój głos, tryby, dyrygent, głośność,
+  **rozdzielanie głosów z pięciolinii** (dwa głosy w akordach na jednej pięciolinii → S + A, T + B) i **zmiana nazw**
+  głosów (Sopran, Alt, Tenor, Bas) – zapamiętane dla pieśni.
+- **Panel Ustawienia (z prawej, ⚙):** transpozycja, sama melodia, polskie nazwy akordów, wielkość nut, brzmienie,
+  tempo, metronom.
+- **Brzmienia – zestawy:** chór „aaa”; flet, puzon i kontrabas (S i A flet, T puzon, B kontrabas); organy kościelne;
+  fortepian. Do tego pojedyncze brzmienia (także puzon i kontrabas) i osobne brzmienie mojego głosu.
+- Bez pętli A–B (zastąpił ją kursor). Sam plik MIDI: na środku duże przyciski głosów.
+
 ## Wersja 0.5.0: Próba – nauka głosów, brzmienia, kontrola paczek
 
 - **🎚 Próba – nauka głosów** (okno pieśni, przy każdym pliku MIDI; w nutach MusicXML przycisk 🎚):
@@ -139,7 +152,7 @@ APK: `android/app/build/outputs/apk/debug/app-debug.apk`.
    - akordy nad tekstem (zapis akordów z programu) dla pieśni bez nut.
 3. **Okno Slajdy:** slajdy na drugim ekranie – telewizor albo rzutnik przez przejściówkę USB-C → HDMI albo
    Miracast (Smart View). Na telefonie pilot z podglądem następnego slajdu. Również awaryjnie w czasie Mszy.
-4. **Samodzielna nauka głosów z MIDI** – dla chórzystów w domu i dla dyrygenta scholi w czasie próby:
+4. ✅ (0.5.0–0.6.0) **Samodzielna nauka głosów z MIDI** – dla chórzystów w domu i dla dyrygenta scholi w czasie próby:
    - mój głos głośniej, sam albo bez mojego;
    - tempo, pętla fragmentu;
    - tryb próby z dużymi przyciskami S / A / T / B / wszystkie.

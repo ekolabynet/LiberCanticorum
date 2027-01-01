@@ -101,12 +101,8 @@
             android:exported="false" />
 
         <activity
-            android:name=".NutyXmlActivity"
-            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden"
-            android:exported="false" />
-
-        <activity
             android:name=".ProbaActivity"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden"
             android:exported="false" />
 
         <activity

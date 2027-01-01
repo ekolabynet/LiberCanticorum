@@ -48,7 +48,7 @@ function rysuj() {
   const szer = Math.max(300, document.documentElement.clientWidth || 400);
   tk.setOptions({
     pageWidth: Math.round(szer * 100 / skala), scale: skala, adjustPageHeight: true, breaks: "auto",
-    pageMarginLeft: 40, pageMarginRight: 40, pageMarginTop: 40, footer: "none", header: "auto",
+    pageMarginLeft: 40, pageMarginRight: 40, pageMarginTop: 40, footer: "none", header: "auto", xmlIdSeed: 1,
     transpose: t === 0 ? "" : (t < 0 ? "-" : "") + INTERWAL[Math.abs(t)],
   });
   const xml = o.melodia ? xmlMelodia : xmlCaly;
@@ -72,7 +72,25 @@ function midiGlosy() {
   if (o.melodia) tk.loadData(xmlCaly);
   const m = tk.renderToMIDI();
   if (o.melodia) tk.loadData(xmlMelodia);
+  tk.renderToTimemap();             // czasy nut widocznego widoku – do kursora
   LC.glosy(m);
+}
+
+/** Kursor: podświetla nuty grające w chwili [ms] (czas utworu w tempie z pliku) i przewija do nich. */
+let grajace = [];
+function kursor(ms) {
+  if (!tk) return;
+  grajace.forEach(e => e.classList.remove("gra"));
+  grajace = [];
+  if (ms < 0) return;
+  let el = {};
+  try { el = tk.getElementsAtTime(Math.round(ms)) || {}; } catch (e) { return; }
+  (el.notes || []).forEach(id => { const e = document.getElementById(id); if (e) { e.classList.add("gra"); grajace.push(e); } });
+  const pierwsza = grajace[0];
+  if (pierwsza) {
+    const r = pierwsza.getBoundingClientRect(), h = window.innerHeight;
+    if (r.top < h * 0.15 || r.bottom > h * 0.85) window.scrollBy({ top: r.top - h * 0.3, behavior: "smooth" });
+  }
 }
 
 verovio.module.onRuntimeInitialized = function () {

@@ -7,6 +7,7 @@ import java.util.zip.ZipOutputStream
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -271,5 +272,38 @@ class MidiTest {
         assertEquals(5, Midi.czytaj(z).glosy.size)               // 4 głosy + perkusja
         assertEquals(listOf("S", "A", "T", "B", ""), Midi.czytaj(z).glosy.map { it.rodzaj })
         assertFailsWith<IllegalArgumentException> { Midi.czytaj("nie midi – za krótkie i złe".toByteArray()) }
+    }
+}
+
+class RozdzielTest {
+    /** Dwie pięciolinie: górna S+A, dolna T+B (akordy), na końcu unisono w górnej. */
+    private fun dwiePieciolinie(): ByteArray {
+        fun sc(ev: ByteArray): ByteArray { val e = ev + byteArrayOf(0, 0xFF.toByte(), 0x2F, 0)
+            return "MTrk".toByteArray() + java.nio.ByteBuffer.allocate(4).putInt(e.size).array() + e }
+        fun akordy(nazwa: String, pary: List<List<Int>>): ByteArray {
+            var e = byteArrayOf(0, 0xFF.toByte(), 3, nazwa.length.toByte()) + nazwa.toByteArray()
+            for (p in pary) {
+                p.forEach { n -> e += byteArrayOf(0, 0x90.toByte(), n.toByte(), 80) }
+                p.forEachIndexed { i, n -> e += byteArrayOf(if (i == 0) 0x83.toByte() else 0, if (i == 0) 0x60 else 0x80.toByte(), n.toByte(), 0).let { if (i == 0) byteArrayOf(0x83.toByte(), 0x60, 0x80.toByte(), n.toByte(), 0) else byteArrayOf(0, 0x80.toByte(), n.toByte(), 0) } }
+            }
+            return e
+        }
+        return "MThd".toByteArray() + byteArrayOf(0, 0, 0, 6, 0, 1, 0, 2, 1, 0xE0.toByte()) +
+            sc(akordy("Piano", listOf(listOf(72, 64), listOf(74, 65), listOf(67)))) +
+            sc(akordy("Piano", listOf(listOf(55, 48), listOf(57, 50), listOf(55, 43))))
+    }
+
+    @Test fun rozdzielaNaSATB() {
+        val m = Midi.czytaj(dwiePieciolinie())
+        assertEquals(2, m.glosy.size)
+        assertTrue(m.doRozdzielenia())
+        val r = m.rozdzielone()
+        assertEquals(listOf("Sopran", "Alt", "Tenor", "Bas"), r.glosy.map { it.nazwa })
+        assertEquals(listOf("S", "A", "T", "B"), r.glosy.map { it.rodzaj })
+        assertEquals(listOf(3, 3, 3, 3), r.glosy.map { it.nut })          // unisono (G) w obu głosach górnej pięciolinii
+        assertFalse(r.doRozdzielenia())
+        // zapis i ponowny odczyt, zestaw brzmień na głos
+        val z = Midi.czytaj(r.zapisz(Midi.Ustaw(brzmieniaGlosow = mapOf(0 to 73, 1 to 73, 2 to 57, 3 to 43))))
+        assertEquals(4, z.glosy.size)
     }
 }

@@ -90,7 +90,7 @@ class PiesnActivity : BazaActivity() {
         naglowek("Nuty")
         xmle.forEach { (nazwa, ref) ->
             przycisk("🎼  Nuty z akordami i zwrotkami" + if (xmle.size > 1) " – $nazwa" else "", "wypelniony") { _ ->
-                NutyXmlActivity.otworz(this, paczka, nazwa, ref, piesn.title)
+                ProbaActivity.nuty(this, paczka, nazwa, ref, piesn.title)
             }
         }
         if (nuty.isEmpty() && xmle.isEmpty()) l.addView(tekst("W paczce nie ma nut tej pieśni.", MR.style.TextAppearance_Material3_BodyLarge, MR.attr.colorOnSurfaceVariant))
@@ -128,7 +128,7 @@ class PiesnActivity : BazaActivity() {
                     startActivity(Intent(this, WystepActivity::class.java).putExtra("paczka", m.file.absolutePath).putExtra("piesn", ms.index))
                 }
                 ms.musicxml().forEach { (nazwa, ref) ->
-                    przycisk("🎼  Nuty z akordami – $nazwa", "wypelniony") { _ -> NutyXmlActivity.otworz(this, m, nazwa, ref, piesn.title) }
+                    przycisk("🎼  Nuty z akordami – $nazwa", "wypelniony") { _ -> ProbaActivity.nuty(this, m, nazwa, ref, piesn.title) }
                 }
                 ms.midi().forEach { (nazwa, ref) ->
                     przycisk("▶  🎹 $nazwa") { b -> graj(b, m, ref, nazwa) }
