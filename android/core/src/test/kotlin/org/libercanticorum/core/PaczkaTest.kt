@@ -192,3 +192,84 @@ class MusicXmlTest {
         kotlin.test.assertFailsWith<IllegalArgumentException> { MusicXml.tekst("<html/>".toByteArray()) }
     }
 }
+
+class MidiTest {
+    /** MIDI z nut MusicXML (Verovio): ścieżki „Sopran” i „Alt”, oba głosy na kanale 1. */
+    private val zVerovio = java.util.Base64.getDecoder().decode("TVRoZAAAAAYAAQADAHhNVHJrAAAACwD/UQMHoSAA/y8ATVRyawAAAF8A/wMGU29wcmFuAP9ZAgMAAP9YBAQCGAgA/wUDUGFuAJBFWneQRQAB/wUEamVzdACQR1p3kEcAAf8FBmJsaXNrbwCQSVqBb5BJAAH/BQRuYXMuAJBFWoNfkEUAAP8vAE1UcmsAAAA0AP8DA0FsdAD/WQIDAAD/WAQEAhgIAJBAWoFvkEAAAZBEWoFvkEQAAZBAWoNfkEAAAP8vAA==")
+
+    private fun plik(format0: Boolean, nazwy: List<String>, wysokosci: List<Int>): ByteArray {
+        fun vlq(n: Int): ByteArray { var v = n; val o = ArrayList<Byte>(); o.add((v and 0x7f).toByte()); v = v shr 7
+            while (v > 0) { o.add(0, ((v and 0x7f) or 0x80).toByte()); v = v shr 7 }; return o.toByteArray() }
+        fun sciezka(ev: ByteArray): ByteArray {
+            val e = ev + byteArrayOf(0, 0xFF.toByte(), 0x2F, 0)
+            return "MTrk".toByteArray() + java.nio.ByteBuffer.allocate(4).putInt(e.size).array() + e
+        }
+        fun nuty(ch: Int, n: Int, nazwa: String): ByteArray {
+            var e = if (nazwa.isEmpty()) byteArrayOf() else byteArrayOf(0, 0xFF.toByte(), 3) + vlq(nazwa.length) + nazwa.toByteArray()
+            e += byteArrayOf(0, (0xC0 or ch).toByte(), 5, 0, (0xB0 or ch).toByte(), 7, 50)
+            repeat(4) { e += byteArrayOf(0, (0x90 or ch).toByte(), n.toByte(), 90) + vlq(480) + byteArrayOf((0x80 or ch).toByte(), n.toByte(), 0) }
+            return e
+        }
+        val head = { f: Int, n: Int -> "MThd".toByteArray() + byteArrayOf(0, 0, 0, 6, 0, f.toByte(), 0, n.toByte(), 1, 0xE0.toByte()) }
+        return if (format0) head(0, 1) + sciezka(wysokosci.indices.map { nuty(it, wysokosci[it], "") }.reduce { a, b -> a + b })
+        else head(1, wysokosci.size) + wysokosci.indices.map { sciezka(nuty(0, wysokosci[it], nazwy.getOrElse(it) { "" })) }.reduce { a, b -> a + b }
+    }
+
+    private fun zdarzenia(d: ByteArray): List<Pair<Int, List<Int>>> {
+        // (ścieżka, bajty zdarzenia) – prosty odczyt bez „running status” (nasz zapis go nie używa)
+        val out = ArrayList<Pair<Int, List<Int>>>(); var p = 14; var t = 0
+        while (p + 8 <= d.size) {
+            val len = java.nio.ByteBuffer.wrap(d, p + 4, 4).int; var q = p + 8; val k = q + len
+            while (q < k) {
+                while (d[q].toInt() and 0x80 != 0) q++; q++
+                val s = d[q].toInt() and 0xFF
+                val n = when { s == 0xFF -> 3 + (d[q + 2].toInt() and 0xFF); s and 0xF0 == 0xC0 || s and 0xF0 == 0xD0 -> 2; else -> 3 }
+                out += t to (0 until n).map { d[q + it].toInt() and 0xFF }; q += n
+            }
+            p = k; t++
+        }
+        return out
+    }
+
+    @Test fun glosyZVerovio() {
+        val m = Midi.czytaj(zVerovio)
+        assertEquals(listOf("S", "A"), m.glosy.map { it.rodzaj })
+        assertEquals(listOf(0, 0), m.glosy.map { it.kanal })
+        val alt = m.glosy.first { it.rodzaj == "A" }.nr
+        val ev = zdarzenia(m.zapisz(Midi.Ustaw(glosnosc = mapOf(alt to 0), brzmienie = 52, tempo = 0.5)))
+        val nutyKanaly = ev.filter { it.second[0] in 0x90..0x9F }.map { it.first to (it.second[0] and 0x0F) }.toSet()
+        assertEquals(2, nutyKanaly.map { it.second }.toSet().size, "każdy głos na własnym kanale: $nutyKanaly")
+        val vol = ev.filter { it.second[0] and 0xF0 == 0xB0 && it.second[1] == 7 }.associate { (it.second[0] and 0x0F) to it.second[2] }
+        val kanalAltu = nutyKanaly.first { it.first == m.glosy[alt].sciezka }.second
+        assertEquals(0, vol[kanalAltu]); assertEquals(100, vol.entries.first { it.key != kanalAltu }.value)
+        assertTrue(ev.filter { it.second[0] and 0xF0 == 0xC0 }.all { it.second[1] == 52 })
+        val tempo = ev.first { it.second[0] == 0xFF && it.second[1] == 0x51 }.second
+        assertEquals(1_000_000, (tempo[3] shl 16) or (tempo[4] shl 8) or tempo[5])      // 500000 µs × 2 (wolniej)
+        assertEquals(m.glosy.size, Midi.czytaj(m.zapisz(Midi.Ustaw())).glosy.size)
+    }
+
+    @Test fun bezNazwWgWysokosciIFormat0() {
+        val m = Midi.czytaj(plik(false, emptyList(), listOf(48, 72, 55, 64)))
+        assertEquals(listOf("B", "S", "T", "A"), m.glosy.map { it.rodzaj })
+        val f0 = Midi.czytaj(plik(true, emptyList(), listOf(72, 64, 55, 48)))
+        assertEquals(listOf("S", "A", "T", "B"), f0.glosy.map { it.rodzaj })
+        assertEquals(listOf("Sopran", "Alt", "Tenor", "Bas"), f0.glosy.map { it.nazwa })
+        // stare ustawienia (program 5, głośność 50) znikają – zostają nasze
+        val ev = zdarzenia(f0.zapisz(Midi.Ustaw(glosnosc = mapOf(0 to 127, 1 to 30), brzmienie = 19)))
+        assertTrue(ev.none { it.second[0] and 0xF0 == 0xC0 && it.second[1] == 5 })
+        assertTrue(ev.none { it.second[0] and 0xF0 == 0xB0 && it.second[1] == 7 && it.second[2] == 50 })
+    }
+
+    @Test fun nazwyIMetronom() {
+        val m = Midi.czytaj(plik(false, listOf("Soprano", "Alto", "Tenore", "Basso"), listOf(72, 64, 55, 48)))
+        assertEquals(listOf("S", "A", "T", "B"), m.glosy.map { it.rodzaj })
+        val z = m.zapisz(Midi.Ustaw(metronom = true))
+        val ev = zdarzenia(z)
+        val klik = ev.filter { it.second[0] == 0x99 }
+        assertEquals(4, klik.size)                               // 4 ćwierćnuty = 4 uderzenia, pierwsze akcentowane
+        assertEquals(76, klik[0].second[1]); assertEquals(77, klik[1].second[1])
+        assertEquals(5, Midi.czytaj(z).glosy.size)               // 4 głosy + perkusja
+        assertEquals(listOf("S", "A", "T", "B", ""), Midi.czytaj(z).glosy.map { it.rodzaj })
+        assertFailsWith<IllegalArgumentException> { Midi.czytaj("nie midi – za krótkie i złe".toByteArray()) }
+    }
+}

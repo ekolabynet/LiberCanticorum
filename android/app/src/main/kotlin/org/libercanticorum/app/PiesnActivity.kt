@@ -110,8 +110,11 @@ class PiesnActivity : BazaActivity() {
             naglowek("Odsłuch")
             midi.forEach { (nazwa, ref) -> przycisk("▶  🎹 $nazwa") { b -> graj(b, paczka, ref, nazwa) } }
             nagrania.forEach { (nazwa, ref) -> przycisk("▶  🎧 $nazwa") { b -> graj(b, paczka, ref, nazwa) } }
-            l.addView(tekst("Nauka głosów (mój głos głośniej, tempo, pętla) – w kolejnej wersji.",
-                MR.style.TextAppearance_Material3_BodySmall, MR.attr.colorOnSurfaceVariant))
+            midi.forEach { (nazwa, ref) ->
+                przycisk("🎚  Próba – nauka głosów" + if (midi.size > 1) " ($nazwa)" else "", "wypelniony") { _ ->
+                    ProbaActivity.zPaczki(this, paczka, ref, nazwa, piesn.title)
+                }
+            }
         }
 
         // materiały tej pieśni pobrane na telefonie (np. nuty z MuseScore) – gdy oglądamy pieśń z bazy
@@ -127,7 +130,10 @@ class PiesnActivity : BazaActivity() {
                 ms.musicxml().forEach { (nazwa, ref) ->
                     przycisk("🎼  Nuty z akordami – $nazwa", "wypelniony") { _ -> NutyXmlActivity.otworz(this, m, nazwa, ref, piesn.title) }
                 }
-                ms.midi().forEach { (nazwa, ref) -> przycisk("▶  🎹 $nazwa") { b -> graj(b, m, ref, nazwa) } }
+                ms.midi().forEach { (nazwa, ref) ->
+                    przycisk("▶  🎹 $nazwa") { b -> graj(b, m, ref, nazwa) }
+                    przycisk("🎚  Próba – nauka głosów ($nazwa)") { _ -> ProbaActivity.zPaczki(this, m, ref, nazwa, piesn.title) }
+                }
                 ms.nagrania().forEach { (nazwa, ref) -> przycisk("▶  🎧 $nazwa") { b -> graj(b, m, ref, nazwa) } }
                 ms.zalaczniki.filter { it.ext in setOf("mscz", "mscx") }.forEach { z ->
                     przycisk("↗  Otwórz „${z.nazwa}” w…", "obrys") { _ -> otworzW(m, z.ref, z.nazwa) }

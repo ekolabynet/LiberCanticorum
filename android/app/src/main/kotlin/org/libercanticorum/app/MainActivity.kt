@@ -174,7 +174,11 @@ class MainActivity : BazaActivity() {
                 dlg.dismiss()
                 res.onSuccess { w ->
                     when (w) {
-                        is Biblioteka.Wynik.Pakiet -> { Toast.makeText(this, w.opis, Toast.LENGTH_LONG).show(); odswiezInfo() }
+                        is Biblioteka.Wynik.Pakiet -> {
+                            MaterialAlertDialogBuilder(this).setTitle("Wczytano paczkę").setMessage(w.opis)
+                                .setPositiveButton("OK", null).show()
+                            odswiezInfo()
+                        }
                         is Biblioteka.Wynik.Plik -> dokad(w)
                     }
                 }.onFailure { e ->

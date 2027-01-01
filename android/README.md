@@ -8,6 +8,20 @@ i nauki. Działa bez internetu.
 Kolejne wersje z GitHuba instalują się na poprzednią bez odinstalowywania (od budowania ze stałym kluczem, styczeń 2027).
 Odcisk klucza jest w podsumowaniu każdego budowania w zakładce Actions.
 
+## Wersja 0.5.0: Próba – nauka głosów, brzmienia, kontrola paczek
+
+- **🎚 Próba – nauka głosów** (okno pieśni, przy każdym pliku MIDI; w nutach MusicXML przycisk 🎚):
+  - **Mój głos** (S, A, T, B – zapamiętany) i tryby: mój głośniej, tylko mój, bez mojego, wszystkie równo;
+  - **Dyrygent – jeden głos:** duże przyciski S / A / T / B / Wszystkie – na próbie jednym dotknięciem;
+  - głośność każdego głosu osobno, **tempo** 50–150%, **metronom**, **pętla A–B** (dotknij „A” na początku
+    fragmentu i „B” na końcu);
+  - **brzmienie** wszystkich głosów i osobno mojego: chór „aaa” i „ooo”, organy kościelne, fisharmonia, fortepian,
+    smyczki, skrzypce, wiolonczela, flet, obój, klarnet, waltornia, trąbka, tuba (wbudowane w telefon).
+  - Głosy rozpoznaje po nazwach ścieżek (Sopran, Alto, Tenore, Bass…), a bez nazw – po wysokości.
+    Każdy głos dostaje osobny kanał, także gdy w pliku wszystkie grają na jednym.
+- **Po wczytaniu paczki** okno pokazuje: ile pieśni i występów ma paczka i z jakiego programu pochodzi.
+  Gdy paczka nie ma występów – podpowiada, jak je zapisać na komputerze.
+
 ## Wersja 0.4.1: nuty z akordami także z plików MuseScore
 
 - Pieśni z plikiem MuseScore (`.mscz`) z paczki programu 0.65.3 lub nowszego mają przycisk **🎼 Nuty z akordami

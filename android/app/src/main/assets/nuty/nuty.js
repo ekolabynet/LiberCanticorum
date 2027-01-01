@@ -65,6 +65,16 @@ function rysuj() {
 /** MIDI z bieżącą transpozycją i widokiem (melodia / wszystkie głosy) – base64 do aplikacji. */
 function midi() { if (tk) LC.midi(tk.renderToMIDI()); }
 
+/** MIDI wszystkich głosów z bieżącą transpozycją – do nauki głosów (okno Próba). */
+function midiGlosy() {
+  if (!tk) return;
+  const o = opcje();
+  if (o.melodia) tk.loadData(xmlCaly);
+  const m = tk.renderToMIDI();
+  if (o.melodia) tk.loadData(xmlMelodia);
+  LC.glosy(m);
+}
+
 verovio.module.onRuntimeInitialized = function () {
   try {
     tk = new verovio.toolkit();

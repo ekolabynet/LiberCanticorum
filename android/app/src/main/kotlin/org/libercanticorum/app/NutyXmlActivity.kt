@@ -104,6 +104,7 @@ class NutyXmlActivity : BazaActivity() {
             addView(maly("A−") { zmienSkale(-6) })
             addView(maly("A+") { zmienSkale(6) })
             addView(grajB)
+            addView(maly("🎚") { stop(); web.evaluateJavascript("midiGlosy()", null) }.apply { contentDescription = "Próba – nauka głosów" })
         }
         val dol = HorizontalScrollView(this).apply {
             isFillViewport = true
@@ -136,6 +137,15 @@ class NutyXmlActivity : BazaActivity() {
             val dane = runCatching { Base64.decode(b64, Base64.DEFAULT) }.getOrNull() ?: return
             val f = File(cacheDir, "nuty_xml.mid").apply { writeBytes(dane) }
             runOnUiThread { start(f) }
+        }
+
+        /** MIDI wszystkich głosów (z bieżącą transpozycją) – do okna Próba. */
+        @JavascriptInterface fun glosy(b64: String) {
+            val dane = runCatching { Base64.decode(b64, Base64.DEFAULT) }.getOrNull() ?: return
+            val f = File(cacheDir, "nuty_xml_glosy.mid").apply { writeBytes(dane) }
+            runOnUiThread {
+                ProbaActivity.zPliku(this@NutyXmlActivity, f, intent.getStringExtra("nazwa") ?: "", intent.getStringExtra("tytul") ?: "")
+            }
         }
     }
 

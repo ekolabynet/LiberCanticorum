@@ -104,6 +104,17 @@ class Biblioteka(private val ctx: Context) {
         if (dest.exists()) dest.delete()
         if (!tmp.renameTo(dest)) { tmp.delete(); throw PaczkaException("Nie udało się zapisać paczki.") }
         dest.setLastModified(System.currentTimeMillis())
+        // kontrola: co jest w paczce (pieśni, występy, z jakiego programu) – od razu widać, czego brakuje
+        runCatching {
+            Paczka(dest).use { p ->
+                opis += "\n\nPieśni: ${p.songs.size}, występów: ${p.zestawy.size}." +
+                    (if (p.program.isNotBlank()) "\nUtworzona w: ${p.program}." else "")
+                if (p.zestawy.isEmpty() && rp != Moje.RODZAJ)
+                    opis += "\n\nTa paczka nie ma występów. Występ z kolejnością pieśni zapiszesz na komputerze przyciskiem " +
+                        "„📱 Paczka na telefon” w widoku zestawu, a wszystkie zapisane występy – „📱 Cała baza na telefon” " +
+                        "(menu Plik, program 0.65.2 lub nowszy). Zwykły eksport paczki pieśni nie zawiera występów."
+            }
+        }
         return Wynik.Pakiet(dest, opis)
     }
 
