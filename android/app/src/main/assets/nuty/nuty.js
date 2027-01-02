@@ -473,3 +473,25 @@ verovio.module.onRuntimeInitialized = function () {
   } catch (e) { info("Błąd: " + e); LC.blad(String(e)); }
 };
 window.addEventListener("resize", () => { clearTimeout(window._r); window._r = setTimeout(rysuj, 250); });
+
+// gesty: podwójne dotknięcie – pełny ekran; przesunięcie od górnej / dolnej krawędzi – panele;
+// w lewo / w prawo – następny / poprzedni utwór (gdy nuty nie są powiększone ani szersze niż ekran)
+let dotyk = null;
+document.addEventListener("dblclick", e => { e.preventDefault(); LC.gest("dwuklik"); });
+document.addEventListener("touchstart", e => {
+  dotyk = e.touches.length === 1 ? {x: e.touches[0].clientX, y: e.touches[0].clientY, t: Date.now()} : null;
+}, {passive: true});
+document.addEventListener("touchend", e => {
+  if (!dotyk || e.changedTouches.length !== 1) { dotyk = null; return; }
+  const dx = e.changedTouches[0].clientX - dotyk.x, dy = e.changedTouches[0].clientY - dotyk.y, dt = Date.now() - dotyk.t;
+  const h = window.innerHeight, start = dotyk.y;
+  dotyk = null;
+  if (dt > 700) return;
+  const skala = window.visualViewport ? window.visualViewport.scale : 1;
+  if (Math.abs(dx) > 90 && Math.abs(dx) > 2.2 * Math.abs(dy) && skala <= 1.05 &&
+      document.documentElement.scrollWidth <= window.innerWidth + 8) LC.gest(dx < 0 ? "lewo" : "prawo");
+  else if (Math.abs(dy) > 70 && Math.abs(dy) > 2 * Math.abs(dx)) {
+    if (start < 48 && dy > 0) LC.gest("zgory");
+    else if (start > h - 48 && dy < 0) LC.gest("zdolu");
+  }
+}, {passive: true});

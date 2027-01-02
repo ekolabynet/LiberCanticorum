@@ -65,7 +65,7 @@ from PySide6.QtWidgets import (QApplication, QCheckBox, QColorDialog, QComboBox,
 
 APP_NAME = "Liber Canticorum"
 APP_MOTTO = "wolny śpiewnik liturgiczny dla muzyków, chórów i wspólnot Kościoła"
-VERSION = "0.65.4"
+VERSION = "0.65.5"
 # Linie wydań: parzysta druga liczba (0.64, 0.66…) – wersja stabilna, tylko poprawki błędów;
 # nieparzysta (0.65, 0.67…) – wersja rozwojowa z nowymi funkcjami do wypróbowania.
 VERSION_LINE = "stabilna" if int(VERSION.split(".")[1]) % 2 == 0 else "rozwojowa"
@@ -8849,7 +8849,8 @@ class MainWindow(QMainWindow):
         try:
             st = pk.export_package(self.db, ids, path, VERSION, versions=False,
                                    att_filter=lambda sid, a: os.path.splitext(a['name'])[1].lower() not in PHONE_SKIP_EXT,
-                                   sets=[zestaw], styles=MS.user_styles(), kind='wystep')
+                                   sets=[zestaw], styles=MS.user_styles(), kind='wystep',
+                                   liturgy=self.liturgy_for_package([zestaw.get('data')]))
         except Exception as e:
             QMessageBox.critical(self, APP_NAME, _ui_t("Nie udało się zapisać paczki: {a}", a=e))
             return
@@ -8886,6 +8887,20 @@ class MainWindow(QMainWindow):
             have.add((r[0].strip(), r[1]))
             n += 1
         return n
+
+    def liturgy_for_package(self, extra_dates=()):
+        """Zapisane teksty liturgii (tydzień wstecz … dwa miesiące naprzód oraz daty występów) do paczki na telefon."""
+        today = datetime.date.today()
+        want = {(today + datetime.timedelta(days=k)).isoformat() for k in range(-7, 61)} | {d for d in extra_dates if d}
+        out = {}
+        for d in sorted(want):
+            lit = self.db.get_liturgy(d)
+            if not lit or not lit.get('sekcje'):
+                continue
+            out[d] = {'meta': lit.get('meta') or {}, 'zrodlo': lit.get('zrodlo') or '',
+                      'sekcje': {k: {f: v.get(f, '') for f in ('naglowek', 'sigla', 'tekst', 'refren', 'werset') if v.get(f)}
+                                 for k, v in (lit.get('sekcje') or {}).items() if isinstance(v, dict)}}
+        return out
 
     def prepare_phone_scores(self, ids):
         """Pliki MuseScore (.mscz, .mscx) w pieśniach: MusicXML (nuty z akordami i zwrotkami w telefonie), PDF i MIDI
@@ -8962,6 +8977,7 @@ class MainWindow(QMainWindow):
             st = pk.export_package(self.db, ids, path, VERSION, versions=False,
                                    att_filter=lambda sid, a: os.path.splitext(a['name'])[1].lower() not in PHONE_SKIP_EXT,
                                    sets=sets, styles=MS.user_styles(), kind='baza',
+                                   liturgy=self.liturgy_for_package([z.get('data') for z in sets]),
                                    progress=lambda k, n: (pd.setValue(k), QApplication.processEvents()))
         except Exception as e:
             pd.close()

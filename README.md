@@ -1,6 +1,6 @@
 <p align="center"><img src="program/ikony/liber_canticorum_128.png" width="128" alt="Liber Canticorum"></p>
 
-# Liber Canticorum 0.65.4
+# Liber Canticorum 0.65.5
 *Wolny śpiewnik liturgiczny dla muzyków, chórów i wspólnot Kościoła*  
 *A free liturgical songbook for musicians, choirs and Church communities*
 
@@ -189,6 +189,12 @@ Wygląd: jasny pergamin bez ozdobników, w prawym dolnym rogu inicjał „C” z
 (Ustawienia → „Wygląd: jasny pergamin” – można wyłączyć).
 
 ## Krok po kroku: nowe funkcje
+
+**Nowość w 0.65.5 (wersja rozwojowa) – teksty liturgii dnia w paczkach na telefon.**
+- **📱 Paczka na telefon** i **📱 Cała baza na telefon** dołączają zapisane w programie teksty liturgii (Liturgia dnia →
+  pobrane dni): od tygodnia wstecz do dwóch miesięcy naprzód oraz z dat występów. Na telefonie (aplikacja 0.14.0)
+  okno „Dzień liturgiczny” pokazuje je bez internetu – z refrenem psalmu – i dobiera do nich pieśni.
+- Żeby teksty były w paczce, najpierw pobierz liturgię tych dni w programie.
 
 **Nowość w 0.65.4 (wersja rozwojowa) – występy w paczkach: data, godzina, miejsce; import występów.**
 1. **Zwykły eksport paczki pieśni** (menu Plik) ma pole **„Zapisane występy z tymi pieśniami”** (domyślnie włączone).
@@ -620,7 +626,7 @@ Pole **„Słowa na dole”** włącza i wyłącza duże słowa bieżącej frazy
 Po rozpakowaniu w folderze są tylko programy do uruchamiania i ten folder `program`:
 
 ```
-LiberCanticorum_0.65.4/
+LiberCanticorum_0.65.5/
 ├── Liber Canticorum.bat       ← Windows (po 1. starcie obok pojawi się skrót z ikoną)
 ├── Liber Canticorum.desktop   ← Linux (ikona pojawi się po 1. starcie)
 ├── Liber Canticorum.command   ← macOS

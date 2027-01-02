@@ -39,6 +39,23 @@ class PiesnActivity : BazaActivity() {
     private var poz: Pozycja? = null
     private var player: MediaPlayer? = null
     private var moje: Paczka? = null
+    private val inne = ArrayList<Paczka>()
+
+    /** Wiersz: nazwa pliku i małe przyciski obok. */
+    private fun wiersz(l: LinearLayout, t: String, akcje: List<Pair<String, () -> Unit>>) {
+        l.addView(LinearLayout(this).apply {
+            gravity = android.view.Gravity.CENTER_VERTICAL
+            addView(tekst(t, MR.style.TextAppearance_Material3_BodyMedium).apply { maxLines = 2 }, LinearLayout.LayoutParams(0, -2, 1f))
+            akcje.forEach { (n, a) -> addView(przycisk(n, "tekst") { a() }) }
+        })
+    }
+
+    /** Jedna wersja nut z paczki do „Pobranych na telefonie” (pod tytułem tej pieśni) – do dalszej pracy i wysyłki. */
+    private fun doPobranych(p: Paczka, ref: Ref, nazwa: String) = runCatching {
+        val f = Biblioteka(this).plik(p, ref, nazwa.substringAfterLast('.', "bin"))
+        org.libercanticorum.core.Moje.dodaj(Biblioteka(this).moje, piesn.title, nazwa, f, "Liber Canticorum Android", "paczka")
+    }.onSuccess { Toast.makeText(this, "Dodano „$nazwa” do Pobranych na telefonie.", Toast.LENGTH_LONG).show(); recreate() }
+        .onFailure { e -> Toast.makeText(this, "Nie udało się: ${e.message}", Toast.LENGTH_LONG).show() }
 
     /** Plik z telefonu dołączany do tej pieśni (do „Pobranych na telefonie”). */
     private val wybierz = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -142,6 +159,31 @@ class PiesnActivity : BazaActivity() {
                 ms.zalaczniki.filter { it.ext in setOf("mscz", "mscx") }.forEach { z ->
                     przycisk("↗  Otwórz „${z.nazwa}” w…", "obrys") { _ -> otworzW(m, z.ref, z.nazwa) }
                 }
+            }
+        }
+
+        // ta sama pieśń w innych paczkach: wersje tekstu, nuty, aranżacje – każdą można wziąć osobno
+        val klucz = Szukaj.fold(piesn.title).trim()
+        for (f in bib.paczki().filter { it != paczka.file && it != bib.moje && !it.name.startsWith("moj-wystep-") }) runCatching {
+            val p2 = Paczka(f)
+            val wersje = p2.songs.filter { Szukaj.fold(it.title).trim() == klucz }
+            if (wersje.isEmpty()) { p2.close(); return@runCatching }
+            inne += p2
+            val nazwaP = p2.zestawy.firstOrNull()?.let { z -> z.nazwa + (z.data.ifBlank { null }?.let { " ($it)" } ?: "") } ?: (if (p2.rodzaj == "baza") "Baza" else "Paczka z ${p2.created.take(10)}")
+            wersje.forEach { v ->
+                naglowek("📦 Wersja z paczki: $nazwaP")
+                if (v.refren.isNotBlank() || v.zwrotki.isNotBlank()) przycisk("📝  Tekst tej wersji", "tekst") { _ ->
+                    MaterialAlertDialogBuilder(this).setTitle(v.title).setMessage(org.libercanticorum.core.Teksty.plain(listOf(v.refren, v.zwrotki).filter { it.isNotBlank() }.joinToString("\n\n")))
+                        .setPositiveButton("OK", null).show()
+                }
+                v.musicxml().forEach { (n, r) -> przycisk("🎼  Nuty z akordami – $n", "tonalny") { _ -> ProbaActivity.nuty(this, p2, n, r, v.title, v.index) } }
+                v.midi().forEach { (n, r) -> przycisk("🎚  Próba – $n", "tekst") { _ -> ProbaActivity.zPaczki(this, p2, r, n, v.title, v.index) } }
+                v.zalaczniki.forEach { z ->
+                    wiersz(l, z.nazwa + (z.opis.ifBlank { null }?.let { " – $it" } ?: ""), listOf(
+                        "Otwórz" to { otworzW(p2, z.ref, z.nazwa) },
+                        "⤓ Do pobranych" to { doPobranych(p2, z.ref, z.nazwa) }))
+                }
+                przycisk("➕  Tę wersję do występu…", "obrys") { _ -> DoWystepu.piesn(this, f, v.index, v.title) }
             }
         }
 
@@ -255,6 +297,7 @@ class PiesnActivity : BazaActivity() {
         stop()
         if (::paczka.isInitialized) paczka.close()
         moje?.close()
+        inne.forEach { runCatching { it.close() } }
         super.onDestroy()
     }
 }

@@ -12,6 +12,42 @@ object Liturgia {
         val kategoria get() = OKRES_KATEGORIA[okres] ?: ""
     }
 
+    /** Sekcja liturgii dnia (antyfona, czytanie, psalm z refrenem, aklamacja z wersetem, Ewangelia…). */
+    data class Sekcja(val klucz: String, val naglowek: String, val sigla: String, val tekst: String, val refren: String, val werset: String)
+    data class Teksty(val data: String, val dzien: String, val kolor: String, val zrodlo: String, val sekcje: List<Sekcja>)
+
+    val KOLEJNOSC = listOf("ant_wej", "kolekta", "czyt1", "psalm", "czyt2", "sekwencja", "aklamacja", "ewangelia",
+        "offert", "dary", "prefacja", "ant_kom", "po_kom")
+
+    private val POMIN = setOf("ktory", "ktora", "ktore", "ktorzy", "ponie", "przez", "tylko", "twoje", "twoja", "twoim",
+        "swoje", "swego", "swoim", "jestem", "jestes", "bedzie", "bardzo", "wszyscy", "wszystko", "zawsze", "niech", "kiedy",
+        "tobie", "ciebie", "naszym", "naszej", "nasze", "wasze", "waszym", "ponad", "potem", "jezus", "panie", "alleluja")
+
+    private fun slowa(t: String) = Szukaj.fold(t).split(Regex("[^a-z]+")).filter { it.length >= 5 && it !in POMIN }
+        .map { it.take(6) }.toSet()                        // prosty rdzeń: 6 pierwszych liter
+
+    /**
+     * Pieśni do dnia: kategoria okresu (bonus) i słowa wspólne z tekstami liturgii (rzadsze słowa ważą więcej;
+     * refren psalmu i aklamacja – podwójnie). Części stałe Mszy pominięte. → (pieśń, wynik) od najlepszej.
+     */
+    fun propozycje(piesni: List<Piesn>, teksty: Teksty?, kategoria: String, limit: Int = 30): List<Pair<Piesn, Double>> {
+        val zbiory = piesni.filter { !Szukaj.fold(it.kategoria).contains("czesci stale") }
+            .map { it to slowa(it.title + " " + it.refren + " " + it.zwrotki) }
+        val df = HashMap<String, Int>(); zbiory.forEach { (_, s) -> s.forEach { df[it] = (df[it] ?: 0) + 1 } }
+        val n = zbiory.size.coerceAtLeast(1)
+        val lit = HashMap<String, Double>()
+        teksty?.sekcje?.forEach { s ->
+            val w = if (s.klucz in setOf("psalm", "aklamacja", "ewangelia", "ant_wej", "ant_kom")) 1.5 else 1.0
+            slowa(s.tekst).forEach { lit[it] = maxOf(lit[it] ?: 0.0, w) }
+            slowa(s.refren + " " + s.werset).forEach { lit[it] = 2.5 }
+        }
+        return zbiory.map { (p, s) ->
+            var wynik = s.sumOf { t -> (lit[t] ?: 0.0) * kotlin.math.ln(1.0 + n.toDouble() / (df[t] ?: 1)) } / (1 + 0.1 * kotlin.math.sqrt(s.size.toDouble()))
+            if (kategoria.isNotBlank() && p.kategoria.equals(kategoria, true)) wynik += 3.0
+            p to wynik
+        }.filter { it.second > 0.5 }.sortedByDescending { it.second }.take(limit)
+    }
+
     val OKRES_KATEGORIA = mapOf("Adwent" to "Adwent", "Okres Narodzenia Pańskiego" to "Boże Narodzenie",
         "Wielki Post" to "Wielki Post", "Triduum Paschalne" to "Triduum Paschalne", "Okres wielkanocny" to "Wielkanoc",
         "Okres zwykły" to "Okres zwykły")

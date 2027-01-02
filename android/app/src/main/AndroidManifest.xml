@@ -111,6 +111,10 @@
             android:exported="false" />
 
         <activity
+            android:name=".LiturgiaActivity"
+            android:exported="false" />
+
+        <activity
             android:name=".PlanActivity"
             android:exported="false" />
 

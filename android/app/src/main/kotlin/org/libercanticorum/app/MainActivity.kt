@@ -208,10 +208,9 @@ class MainActivity : BazaActivity() {
         // dzień liturgiczny (bez internetu) i pieśni pasujące do okresu
         val dz = org.libercanticorum.core.Liturgia.dzien(dzienLit)
         val propozycje = if (dz.kategoria.isBlank()) emptyList() else piesniKategorii(dz.kategoria).take(15)
-        val kartaDnia = miniatura(DaneWystepu.opis(DaneWystepu.Dane(dzienLit.toString(), "", "")), dz.opis + " · dotknij – inny dzień",
-            R.drawable.fa_calendar_days, { wybierzDzien() }, naIkonie = dzienMies(dzienLit.toString()))
-        sekcja("Dzień liturgiczny", if (dz.kategoria.isNotBlank()) ({ startActivity(Intent(this, SzukajActivity::class.java)
-            .putExtra("paczka", (bib.baza() ?: bib.moje).absolutePath).putExtra("tryb", "teksty").putExtra("kategoria", dz.kategoria)) }) else null,
+        val kartaDnia = miniatura(DaneWystepu.opis(DaneWystepu.Dane(dzienLit.toString(), "", "")), dz.opis + " · teksty dnia i pieśni",
+            R.drawable.fa_calendar_days, { LiturgiaActivity.otworz(this, dzienLit) }, naIkonie = dzienMies(dzienLit.toString()))
+        sekcja("Dzień liturgiczny", { LiturgiaActivity.otworz(this, dzienLit) },
             listOf(kartaDnia) + propozycje.map { (f, i, t) -> miniatura(t, dz.kategoria, R.drawable.fa_music, { ProbaActivity.piesn(this, f, i) }, { img -> miniaturaPdf(img, f, i) }) })
         // występy
         val w = runCatching { KalendarzActivity.wystepy(bib, this) }.getOrDefault(emptyList())

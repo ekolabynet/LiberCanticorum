@@ -62,6 +62,14 @@ class ProbaActivity : BazaActivity() {
     private lateinit var panelUst: LinearLayout
     private var glownaGlosy: LinearLayout? = null
     private var tempoT: TextView? = null
+    // zakładka „Utwór” i pełny ekran
+    private var utworWidoczny = false
+    private var utworView: View? = null
+    private lateinit var srodekView: View
+    private lateinit var gora: View
+    private lateinit var pasekTrybuView: View
+    private lateinit var dolView: View
+    private var pelny = false
 
     private var baza: Midi? = null            // MIDI z pliku albo z nut
     private var midi: Midi? = null            // po ewentualnym rozdzieleniu głosów
@@ -180,10 +188,7 @@ class ProbaActivity : BazaActivity() {
             }
             l.addView(akordyT)
             val pdf = pdfPiesni()
-            if (pdf != null) {                           // nuty PDF tej pieśni – na środku (bez kursora)
-                l.addView(przycisk("📄  Przewijaj i powiększaj w przeglądarce PDF", "tekst") { pdfWInnej() })
-                nutyPdf(l, pdf)
-            }
+            if (pdf != null) nutyPdf(l, pdf)          // nuty PDF tej pieśni – na środku (bez kursora); okrągły przycisk PDF w rogu
             else {
                 glownaGlosy = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(context, 16), dp(context, 16), dp(context, 16), dp(context, 16)) }
                 l.addView(glownaGlosy)
@@ -223,26 +228,46 @@ class ProbaActivity : BazaActivity() {
             })
         }
         // góra: trzy widoki w jednym oknie
-        val widoki = listOf("organista" to "🎹 Organista", "chorzysta" to "🎤 Chórzysta", "dyrygent" to "🎼 Dyrygent")
+        val widoki = listOf("utwor" to "📄 Utwór", "organista" to "🎹 Organista", "chorzysta" to "🎤 Chórzysta", "dyrygent" to "🎼 Dyrygent")
         val przelacznik = MaterialButtonToggleGroup(this).apply {
             isSingleSelection = true; isSelectionRequired = true
             setPadding(dp(context, 8), dp(context, 4), dp(context, 8), dp(context, 4))
             widoki.forEachIndexed { i, (k, t) ->
-                val b = przycisk(t, "obrys") {}.apply { id = 1000 + i; textSize = 13f * ui; tag = k; isAllCaps = false }
+                val b = przycisk(t, "obrys") {}.apply { id = 1000 + i; textSize = 12f * ui; tag = k; isAllCaps = false; setPadding(dp(context, 2), 0, dp(context, 2), 0) }
                 zakladki += b
                 addView(b, LinearLayout.LayoutParams(0, -2, 1f))
             }
             check(1000 + widoki.indexOfFirst { it.first == tryb }.coerceAtLeast(0))
-            addOnButtonCheckedListener { _, id, zaznaczony -> if (zaznaczony) zmienTryb(widoki[id - 1000].first); kolorujZakladki() }
+            addOnButtonCheckedListener { _, id, zaznaczony ->
+                if (zaznaczony) { val k = widoki[id - 1000].first; if (k == "utwor") pokazUtwor(true) else { pokazUtwor(false); zmienTryb(k) } }
+                kolorujZakladki()
+            }
         }
         pasekTrybu = LinearLayout(this).apply { gravity = Gravity.CENTER; setPadding(dp(context, 8), dp(context, 6), dp(context, 8), dp(context, 6)) }
+        srodekView = srodek; gora = przelacznik; dolView = dol
+        pasekTrybuView = HorizontalScrollView(this).apply { isFillViewport = true; setBackgroundColor(kolor(MR.attr.colorSurfaceContainerLow)); addView(pasekTrybu) }
+        val ramka = FrameLayout(this).apply { addView(srodek, FrameLayout.LayoutParams(-1, -1)) }
+        if (pdfRef != null) ramka.addView(okragly("", "Nuty PDF w przeglądarce PDF – przewijanie i powiększanie", ikona = R.drawable.fa_file_pdf) { pdfWInnej() },
+            FrameLayout.LayoutParams(-2, -2, Gravity.END or Gravity.BOTTOM).apply { setMargins(0, 0, dp(this@ProbaActivity, 14), dp(this@ProbaActivity, 14)) })
         val tresc = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             addView(przelacznik, LinearLayout.LayoutParams(-1, -2))
-            addView(srodek, LinearLayout.LayoutParams(-1, 0, 1f))
-            addView(HorizontalScrollView(context).apply { isFillViewport = true; setBackgroundColor(kolor(MR.attr.colorSurfaceContainerLow)); addView(pasekTrybu) },
-                LinearLayout.LayoutParams(-1, -2))
+            addView(ramka, LinearLayout.LayoutParams(-1, 0, 1f))
+            addView(pasekTrybuView, LinearLayout.LayoutParams(-1, -2))
             addView(dol, LinearLayout.LayoutParams(-1, -2))
+        }
+        // nuty PDF (bez strony WWW): podwójne dotknięcie – pełny ekran, przesunięcia – jak w nutach MusicXML
+        if (srodek is ScrollView) {
+            val gesty = android.view.GestureDetector(this, object : android.view.GestureDetector.SimpleOnGestureListener() {
+                override fun onDoubleTap(e: android.view.MotionEvent): Boolean { przelaczPelny(); return true }
+                override fun onFling(e1: android.view.MotionEvent?, e2: android.view.MotionEvent, vx: Float, vy: Float): Boolean {
+                    val a = e1 ?: return false
+                    val dx = e2.x - a.x; val dy = e2.y - a.y
+                    if (kotlin.math.abs(dx) > dp(this@ProbaActivity, 90) && kotlin.math.abs(dx) > 2.2f * kotlin.math.abs(dy)) { gest(if (dx < 0) "lewo" else "prawo"); return true }
+                    return false
+                }
+            })
+            srodek.setOnTouchListener { _, e -> gesty.onTouchEvent(e); false }
         }
 
         // panele boczne
@@ -260,6 +285,7 @@ class ProbaActivity : BazaActivity() {
         }
         setContentView(szuflady)
         kolorujZakladki()
+        if (przeniesPelny) { przeniesPelny = false; szuflady.post { przelaczPelny(true) } }
         budujUstawienia()
         budujPasek()
         budujSkoki()
@@ -297,8 +323,7 @@ class ProbaActivity : BazaActivity() {
                             runOnUiThread {
                                 if (!isDestroyed) l.addView(ImageView(this).apply {
                                     setImageBitmap(bmp); adjustViewBounds = true
-                                    contentDescription = "Nuty, strona ${i + 1} – dotknij, aby otworzyć w przeglądarce PDF"
-                                    setOnClickListener { pdfWInnej() }
+                                    contentDescription = "Nuty, strona ${i + 1}"
                                 }, LinearLayout.LayoutParams(-1, -2))
                             }
                         }
@@ -327,6 +352,7 @@ class ProbaActivity : BazaActivity() {
             Toast.makeText(this@ProbaActivity, "Nie udało się narysować nut ($e).", Toast.LENGTH_LONG).show()
         }
         @JavascriptInterface fun midi(b64: String) {}
+        @JavascriptInterface fun gest(g: String) = runOnUiThread { this@ProbaActivity.gest(g) }
         @JavascriptInterface fun glosy(b64: String) {
             val dane = runCatching { Base64.decode(b64, Base64.DEFAULT) }.getOrNull() ?: return
             val m = runCatching { Midi.czytaj(dane) }.getOrNull() ?: return
@@ -414,6 +440,7 @@ class ProbaActivity : BazaActivity() {
     // ---------- trzy widoki: kolory, okrągłe przyciski, pasek nad odtwarzaczem ----------
 
     private fun kolorTrybu(t: String = tryb): Int = when (t) {
+        "utwor" -> 0xFF455A64.toInt()          // grafit
         "organista" -> 0xFF7B5C1E.toInt()      // złoto-brąz
         "dyrygent" -> 0xFF7A2E3A.toInt()       // bordo
         else -> 0xFF1F5E5B.toInt()             // morski
@@ -422,7 +449,7 @@ class ProbaActivity : BazaActivity() {
     /** Zakładka widoku w kolorze jego przycisków: wybrana – wypełniona, pozostałe – obrys i napis w tym kolorze. */
     private fun kolorujZakladki() = zakladki.forEach { b ->
         val k = kolorTrybu(b.tag as String)
-        val wybrana = b.tag == tryb
+        val wybrana = if (utworWidoczny) b.tag == "utwor" else b.tag == tryb
         b.backgroundTintList = ColorStateList.valueOf(if (wybrana) k else 0x00000000)
         b.strokeColor = ColorStateList.valueOf(k)
         b.setTextColor(if (wybrana) 0xFFFFFFFF.toInt() else k)
@@ -469,12 +496,12 @@ class ProbaActivity : BazaActivity() {
         l.removeAllViews()
         when (tryb) {
             "organista" -> {
-                l.addView(okragly("♭", "Transpozycja w dół", podpis = "niżej") { zmienTranspozycje(-1) })
+                l.addView(okragly("", "Transpozycja w dół o pół tonu", podpis = "niżej", ikona = R.drawable.fa_arrow_down) { zmienTranspozycje(-1) })
                 l.addView(okragly(if (transpozycja == 0) "0" else (if (transpozycja > 0) "+" else "") + transpozycja,
                     "Transpozycja – dotknij, aby wrócić do tonacji z nut", transpozycja != 0, "tonacja") {
                     if (transpozycja != 0) zmienTranspozycje(-transpozycja)
                 })
-                l.addView(okragly("♯", "Transpozycja w górę", podpis = "wyżej") { zmienTranspozycje(1) })
+                l.addView(okragly("", "Transpozycja w górę o pół tonu", podpis = "wyżej", ikona = R.drawable.fa_arrow_up) { zmienTranspozycje(1) })
                 if (xmlTryb) {
                     l.addView(okragly("1", "Jedna linia: melodia ze zwrotkami", widok == "linia", "1 linia") { if (widok != "linia") ustawWidok("linia") })
                     l.addView(okragly("≡", "Całe nuty, wszystkie głosy", widok != "linia", "całość") { if (widok == "linia") ustawWidok("calosc") })
@@ -884,6 +911,76 @@ class ProbaActivity : BazaActivity() {
         else -> super.onOptionsItemSelected(item)
     }
 
+    // ---------- zakładka „Utwór”: tekst, pliki, okno pieśni ----------
+
+    private fun pokazUtwor(tak: Boolean) {
+        utworWidoczny = tak
+        if (tak && utworView == null) utworView = budujUtwor().also { (srodekView.parent as FrameLayout).addView(it, FrameLayout.LayoutParams(-1, -1)) }
+        utworView?.visibility = if (tak) View.VISIBLE else View.GONE
+        srodekView.visibility = if (tak) View.INVISIBLE else View.VISIBLE
+        pasekTrybuView.visibility = if (tak) View.GONE else View.VISIBLE
+    }
+
+    private fun budujUtwor(): View {
+        val l = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(context, 16), dp(context, 8), dp(context, 16), dp(context, 24)) }
+        val plik = intent.getStringExtra("paczka")?.let { File(it) }
+        val idx = indeksPiesni()
+        runCatching {
+            Paczka(plik!!).use { p ->
+                val s = p.songs[idx!!]
+                l.addView(tekst(s.title, MR.style.TextAppearance_Material3_HeadlineSmall))
+                listOf(s.kategoria, s.spiewnik, s.zrodlo, s.tagi).filter { it.isNotBlank() }.joinToString(" · ").takeIf { it.isNotBlank() }?.let {
+                    l.addView(tekst(it, MR.style.TextAppearance_Material3_BodySmall, MR.attr.colorOnSurfaceVariant))
+                }
+                val slowa = org.libercanticorum.core.Teksty.plain(listOf(s.refren, s.zwrotki).filter { it.isNotBlank() }.joinToString("\n\n"))
+                if (slowa.isNotBlank()) { l.addView(naglowek("Tekst")); l.addView(tekst(slowa, MR.style.TextAppearance_Material3_BodyLarge).apply { setTextIsSelectable(true) }) }
+                if (s.zalaczniki.isNotEmpty()) {
+                    l.addView(naglowek("Pliki"))
+                    s.zalaczniki.forEach { z ->
+                        l.addView(LinearLayout(this).apply {
+                            gravity = Gravity.CENTER_VERTICAL
+                            addView(tekst(z.nazwa + (z.opis.ifBlank { null }?.let { " – $it" } ?: ""), MR.style.TextAppearance_Material3_BodyMedium), LinearLayout.LayoutParams(0, -2, 1f))
+                            addView(przycisk("Otwórz", "tekst") { runCatching { Paczka(plik).use { pp -> otworzW(pp, z.ref, z.nazwa) } } })
+                        })
+                    }
+                }
+                if (s.uwagi.isNotBlank()) { l.addView(naglowek("Uwagi")); l.addView(tekst(s.uwagi, MR.style.TextAppearance_Material3_BodyMedium)) }
+            }
+        }.onFailure { l.addView(tekst("Nie udało się odczytać pieśni.", MR.style.TextAppearance_Material3_BodyMedium)) }
+        l.addView(przycisk("📄  Pełne okno pieśni (wersje z paczek, pobrane, MuseScore)", "tonalny") { otworzOknoPiesni() })
+        l.addView(przycisk("➕  Dodaj do występu…", "obrys") { indeksPiesni()?.let { DoWystepu.piesn(this, plik!!, it, title.toString()) } })
+        return ScrollView(this).apply { setBackgroundColor(kolor(MR.attr.colorSurface)); addView(l) }
+    }
+
+    // ---------- pełny ekran i gesty ----------
+
+    private fun gest(g: String) {
+        when (g) {
+            "dwuklik" -> przelaczPelny()
+            "zgory", "zdolu" -> if (pelny) przelaczPelny()
+            "lewo" -> { przeniesPelny = pelny; if (!sasiednia(this, 1)) przeniesPelny = false }
+            "prawo" -> { przeniesPelny = pelny; if (!sasiednia(this, -1)) przeniesPelny = false }
+        }
+    }
+
+    /** Pełny ekran: same nuty; panele wracają po przesunięciu od górnej albo dolnej krawędzi (albo „wstecz”). */
+    private fun przelaczPelny(wl: Boolean = !pelny) {
+        pelny = wl
+        val v = if (wl) View.GONE else View.VISIBLE
+        gora.visibility = v; dolView.visibility = v
+        pasekTrybuView.visibility = if (wl || utworWidoczny) View.GONE else View.VISIBLE
+        if (wl) supportActionBar?.hide() else supportActionBar?.show()
+        val okno = androidx.core.view.WindowCompat.getInsetsController(window, window.decorView)
+        if (wl) {
+            okno.systemBarsBehavior = androidx.core.view.WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            okno.hide(androidx.core.view.WindowInsetsCompat.Type.systemBars())
+            if (!prefs.getBoolean("podpowiedz_pelny", false)) {
+                Toast.makeText(this, "Pełny ekran. Panele: przesuń od górnej albo dolnej krawędzi (albo „wstecz”).", Toast.LENGTH_LONG).show()
+                prefs.edit().putBoolean("podpowiedz_pelny", true).apply()
+            }
+        } else okno.show(androidx.core.view.WindowInsetsCompat.Type.systemBars())
+    }
+
     private fun indeksPiesni(): Int? {
         val plik = intent.getStringExtra("paczka") ?: return null
         return intent.getIntExtra("piesn", -1).takeIf { it >= 0 } ?: runCatching {
@@ -904,6 +1001,11 @@ class ProbaActivity : BazaActivity() {
             .onFailure { e -> Toast.makeText(this, "Nie udało się otworzyć PDF: ${e.message}", Toast.LENGTH_LONG).show() }
     }
 
+    @Deprecated("Deprecated in Java")
+    override fun onBackPressed() {
+        if (pelny) przelaczPelny(false) else @Suppress("DEPRECATION") super.onBackPressed()
+    }
+
     override fun onPause() {
         player?.let { if (it.isPlaying) { it.pause(); pauza = true; ikonaGraj(false) } }
         super.onPause()
@@ -917,6 +1019,9 @@ class ProbaActivity : BazaActivity() {
     }
 
     companion object {
+        /** Pełny ekran przechodzi na następny utwór (przesunięcie w lewo / w prawo). */
+        var przeniesPelny = false
+
         /**
          * Pozycja [i] zestawu [zi] w oknie nut (MusicXML, a gdy go nie ma – MIDI z nutami PDF), z przełączaniem pieśni
          * zestawu ◀ ▶; pieśń bez MusicXML i MIDI – okno pieśni. Zwraca false, gdy pozycja nie jest pieśnią.

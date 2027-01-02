@@ -80,7 +80,7 @@ def _text(v):
 # eksport
 # ---------------------------------------------------------------------------------------------------------------
 def export_package(db, ids, path, app_version="", attachments=True, derived=True, versions=True, progress=None,
-                   att_filter=None, cfg_extra=None, sets=None, styles=None, kind=None):
+                   att_filter=None, cfg_extra=None, sets=None, styles=None, kind=None, liturgy=None):
     """Zapisuje pieśni o podanych id do paczki. Zwraca {'piesni', 'pliki', 'bajty'}.
     att_filter(sid, załącznik) → False – pomiń plik (np. nuty innej aranżacji); cfg_extra – {sid: {klucz: wartość}}
     dopisane do ustawień pieśni w paczce (np. preferowana aranżacja).
@@ -157,6 +157,8 @@ def export_package(db, ids, path, app_version="", attachments=True, derived=True
                 manifest['style_tekstu'] = styles
             if kind:
                 manifest['rodzaj_paczki'] = kind
+            if liturgy:                                  # teksty liturgii dnia zapisane w programie: {data: {meta, sekcje}}
+                manifest['liturgia'] = liturgy
             z.writestr("manifest.json", json.dumps(manifest, ensure_ascii=False, indent=1))
         os.replace(tmp, path)
     finally:

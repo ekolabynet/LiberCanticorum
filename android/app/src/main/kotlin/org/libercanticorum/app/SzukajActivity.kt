@@ -36,7 +36,7 @@ class SzukajActivity : BazaActivity() {
     /** Wiersze listy: nagłówek grupy (tag) albo pieśń. */
     private sealed class Wiersz {
         class Grupa(val nazwa: String, val ile: Int, val zwinieta: Boolean, val klucz: String = nazwa, val poziom: Int = 0) : Wiersz()
-        class Utwor(val p: Paczka, val s: Piesn) : Wiersz()
+        class Utwor(val p: Paczka, val s: Piesn, val inne: List<Pair<Paczka, Piesn>> = emptyList()) : Wiersz()
     }
     private var wiersze: List<Wiersz> = emptyList()
     private val zwiniete = HashSet<String>()
@@ -147,7 +147,7 @@ class SzukajActivity : BazaActivity() {
             override fun getItemViewType(position: Int) = if (wiersze[position] is Wiersz.Grupa) 0 else 1
             override fun getView(position: Int, convertView: View?, parent: ViewGroup?): View = when (val w = wiersze[position]) {
                 is Wiersz.Grupa -> naglowekGrupy(w)
-                is Wiersz.Utwor -> wierszUtworu(w.p, w.s)
+                is Wiersz.Utwor -> wierszUtworu(w.p, w.s, w.inne)
             }
         }
         list.adapter = adapter
@@ -159,7 +159,9 @@ class SzukajActivity : BazaActivity() {
                     prefs.edit().putStringSet("zwiniete", HashSet(zwiniete)).apply()
                     szukaj(zapytanie)
                 }
-                is Wiersz.Utwor -> ProbaActivity.piesn(this, w.p.file, w.s.index)      // okno nut (bez nut – okno pieśni)
+                is Wiersz.Utwor -> if (w.inne.isNotEmpty())        // kilka wersji – okno pieśni ze wszystkimi wersjami
+                    startActivity(Intent(this, PiesnActivity::class.java).putExtra("paczka", w.p.file.absolutePath).putExtra("piesn", w.s.index))
+                    else ProbaActivity.piesn(this, w.p.file, w.s.index)      // okno nut (bez nut – okno pieśni)
                 null -> {}
             }
         }
@@ -191,7 +193,19 @@ class SzukajActivity : BazaActivity() {
             } && pasuje(p, s)
         }
         supportActionBar?.subtitle = "${wyniki.size} pieśni" + if (filtry.isNotEmpty()) " · filtry: ${filtry.size}" else ""
-        wiersze = if (t.isNotBlank()) wyniki.map { Wiersz.Utwor(it.first, it.second) }      // szukanie – płaska lista
+        // wersje tej samej pieśni z kilku paczek – jeden wiersz (baza pierwsza), reszta w oknie pieśni
+        val laczyc = prefs.getBoolean("lacz_wersje", true)
+        val inne = HashMap<String, MutableList<Pair<Paczka, Piesn>>>()
+        if (laczyc) {
+            val pierwsze = LinkedHashMap<String, Pair<Paczka, Piesn>>()
+            for (ps in wyniki) { val k = Szukaj.fold(ps.second.title).trim()
+                if (k in pierwsze) inne.getOrPut(k) { ArrayList() } += ps else pierwsze[k] = ps }
+            wyniki = pierwsze.values.toList()
+            supportActionBar?.subtitle = "${wyniki.size} pieśni" + (if (inne.isNotEmpty()) " · wersje z paczek: ${inne.values.sumOf { it.size }}" else "") +
+                if (filtry.isNotEmpty()) " · filtry: ${filtry.size}" else ""
+        }
+        fun utwor(ps: Pair<Paczka, Piesn>) = Wiersz.Utwor(ps.first, ps.second, inne[Szukaj.fold(ps.second.title).trim()].orEmpty())
+        wiersze = if (t.isNotBlank()) wyniki.map { utwor(it) }      // szukanie – płaska lista
         else {
             // drzewo: dział → podgrupa → pieśni (kategorie) albo jeden poziom (tagi, śpiewnik, alfabet); pobrane osobno
             val drzewo = LinkedHashMap<List<String>, MutableList<Pair<Paczka, Piesn>>>()
@@ -205,7 +219,7 @@ class SzukajActivity : BazaActivity() {
             val klucze = drzewo.keys.sortedWith(compareBy<List<String>> { if (it == listOf(POBRANE)) 1 else 0 }
                 .thenBy { if (grupuj == "kategorie") org.libercanticorum.core.Kategorie.porzadek(it) else "" }
                 .thenComparator { x, y -> zb.compare(x.joinToString("/"), y.joinToString("/")) })
-            if (klucze.size <= 1) wyniki.map { Wiersz.Utwor(it.first, it.second) }
+            if (klucze.size <= 1) wyniki.map { utwor(it) }
             else {
                 val out = ArrayList<Wiersz>()
                 var dzial: String? = null
@@ -222,12 +236,12 @@ class SzukajActivity : BazaActivity() {
                         val kl = k.joinToString("/")
                         val zw = czyZwinieta(kl)
                         out += Wiersz.Grupa(k[1], drzewo.getValue(k).size, zw, kl, 1)
-                        if (!zw) drzewo.getValue(k).forEach { out += Wiersz.Utwor(it.first, it.second) }
+                        if (!zw) drzewo.getValue(k).forEach { out += utwor(it) }
                     } else {
                         dzial = null
                         val zw = czyZwinieta(k[0])
                         out += Wiersz.Grupa(k[0], drzewo.getValue(k).size, zw, k[0], 0)
-                        if (!zw) drzewo.getValue(k).forEach { out += Wiersz.Utwor(it.first, it.second) }
+                        if (!zw) drzewo.getValue(k).forEach { out += utwor(it) }
                     }
                 }
                 out
@@ -288,7 +302,7 @@ class SzukajActivity : BazaActivity() {
         }
     }
 
-    private fun wierszUtworu(p: Paczka, s: Piesn): View = LinearLayout(this).apply {
+    private fun wierszUtworu(p: Paczka, s: Piesn, inne: List<Pair<Paczka, Piesn>> = emptyList()): View = LinearLayout(this).apply {
         gravity = android.view.Gravity.CENTER_VERTICAL
         setPadding(dp(context, 20), dp(context, 9), dp(context, 16), dp(context, 9))
         val zPaczki = p.file != paczki.firstOrNull()?.file && p.rodzaj != "moje"
@@ -296,10 +310,11 @@ class SzukajActivity : BazaActivity() {
             orientation = LinearLayout.VERTICAL
             addView(tekst((if (Ulubione.czy(context, s.title)) "★ " else "") + s.title, com.google.android.material.R.style.TextAppearance_Material3_BodyLarge)
                 .apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END })
-            if (zPaczki) addView(tekst(nazwaPaczki(p), com.google.android.material.R.style.TextAppearance_Material3_LabelSmall, com.google.android.material.R.attr.colorOnSurfaceVariant)
+            val podpis = listOfNotNull(nazwaPaczki(p).takeIf { zPaczki }, if (inne.isNotEmpty()) "+${inne.size} " + (if (inne.size == 1) "wersja" else if (inne.size < 5) "wersje" else "wersji") + " z paczek" else null)
+            if (podpis.isNotEmpty()) addView(tekst(podpis.joinToString(" · "), com.google.android.material.R.style.TextAppearance_Material3_LabelSmall, com.google.android.material.R.attr.colorOnSurfaceVariant)
                 .apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END })
         }, LinearLayout.LayoutParams(0, -2, 1f))
-        val w = wyposazenie(p, s)
+        val w = (listOf(p to s) + inne).flatMap { (pp, ss) -> wyposazenie(pp, ss) }.distinct()      // wyposażenie wszystkich wersji
         addView(ikonki(w, 15))
         contentDescription = s.title + if (w.isNotEmpty()) ": " + w.joinToString(", ") { it.second } else ""
     }
@@ -319,8 +334,10 @@ class SzukajActivity : BazaActivity() {
 
     override fun onCreateOptionsMenu(menu: Menu): Boolean {
         menu.add(0, 5, 0, "Grupuj według…")
-        if (!intent.getBooleanExtra("tylko", false))
+        if (!intent.getBooleanExtra("tylko", false)) {
             menu.add(0, 6, 0, "Pokazuj utwory z paczek").setCheckable(true).isChecked = prefs.getBoolean("z_paczek", true)
+            menu.add(0, 7, 0, "Łącz wersje z paczek w jeden wiersz").setCheckable(true).isChecked = prefs.getBoolean("lacz_wersje", true)
+        }
         menu.add(0, 3, 0, "Rozwiń / zwiń wszystkie")
         menu.add(0, 4, 0, "Pobrane i paczki")
         menu.add(0, 2, 0, if (filtry.isEmpty()) "Filtry" else "Filtry (${filtry.size})").setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS)
@@ -336,6 +353,7 @@ class SzukajActivity : BazaActivity() {
             prefs.edit().putBoolean("rozwiniete", rozwinieteDomyslnie).putStringSet("zwiniete", emptySet()).apply(); szukaj(zapytanie); return true
         }
         if (item.itemId == 4) { startActivity(Intent(this, MojeActivity::class.java)); return true }
+        if (item.itemId == 7) { prefs.edit().putBoolean("lacz_wersje", !prefs.getBoolean("lacz_wersje", true)).apply(); szukaj(zapytanie); invalidateOptionsMenu(); return true }
         if (item.itemId == 6) {
             prefs.edit().putBoolean("z_paczek", !prefs.getBoolean("z_paczek", true)).apply(); recreate(); return true
         }

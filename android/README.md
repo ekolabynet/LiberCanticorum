@@ -8,6 +8,20 @@ i nauki. Działa bez internetu.
 Kolejne wersje z GitHuba instalują się na poprzednią bez odinstalowywania (od budowania ze stałym kluczem, styczeń 2027).
 Odcisk klucza jest w podsumowaniu każdego budowania w zakładce Actions.
 
+## Wersja 0.14.0: okno dnia liturgicznego, wersje z paczek, zakładka Utwór, pełny ekran i przesunięcia
+
+- **Dzień liturgiczny** (karta na ekranie startowym): osobne okno z ◀ ▶ i wyborem dnia – okres, rok, kolor,
+  **teksty liturgii** z paczek z komputera (program 0.65.5+; antyfony, czytania, psalm z refrenem, aklamacja,
+  Ewangelia – dotknięcie rozwija tekst), **występy tego dnia** i **pieśni dobrane** do okresu i słów liturgii (＋ – do występu).
+- **Wersje z paczek zbiorczo:** na liście Utworów jeden wiersz na utwór („+2 wersje z paczek”, ikony wszystkich wersji;
+  ustawienie „Łącz wersje z paczek”); w oknie pieśni sekcje „Wersja z paczki” – tekst, nuty z akordami, MIDI, pliki
+  z „Otwórz” i **„⤓ Do pobranych”** (jedna wersja nut), „Tę wersję do występu…”.
+- **Okno nut – zakładka „📄 Utwór”** (przed Organistą): tekst, pliki, uwagi, pełne okno pieśni, dodaj do występu.
+- **Pełny ekran:** podwójne dotknięcie nut – same nuty; panele wracają po przesunięciu od górnej albo dolnej krawędzi
+  (albo „wstecz”). **Przesunięcie w lewo / w prawo** – następny / poprzedni utwór zestawu (pełny ekran zostaje).
+- Transpozycja organisty: **duże strzałki w dół i w górę** z podpisami „niżej”, „wyżej”.
+- Nuty PDF: jeden **okrągły przycisk PDF** w rogu – przeglądarka PDF (przewijanie, powiększanie).
+
 ## Wersja 0.13.0: utwory z paczek, ulubione, dzień liturgiczny, dodawanie do występu wszędzie
 
 - **Utwory z zaimportowanych paczek** na liście Utworów (ustawienie „Pokazuj utwory z paczek”, domyślnie włączone):

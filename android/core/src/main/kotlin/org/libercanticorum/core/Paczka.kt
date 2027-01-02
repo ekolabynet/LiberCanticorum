@@ -57,6 +57,8 @@ class Paczka(val file: File) : Closeable {
     val suroweZestawy: List<Map<String, Any?>>
     /** Występ zmieniony albo ułożony w telefonie: {"id", "zrodlo"} (pusty – paczka z komputera). */
     val lokalny: Map<String, Any?>
+    /** Teksty liturgii dnia zapisane w programie na komputerze: data (RRRR-MM-DD) → dzień. */
+    val liturgia: Map<String, Liturgia.Teksty>
 
     init {
         try {
@@ -83,6 +85,14 @@ class Paczka(val file: File) : Closeable {
             surowePiesni = raw.map { (it as? Map<*, *>)?.obj() ?: emptyMap() }
             suroweZestawy = m["zestawy"].list().mapNotNull { (it as? Map<*, *>)?.obj() }
             lokalny = m["lokalny"].obj()
+            liturgia = m["liturgia"].obj().entries.take(400).mapNotNull { (d, v0) ->
+                val v = v0.obj(); if (!Regex("\\d{4}-\\d{2}-\\d{2}").matches(d)) return@mapNotNull null
+                val meta = v["meta"].obj()
+                val sek = v["sekcje"].obj().map { (k, s0) -> val s = s0.obj()
+                    Liturgia.Sekcja(k, s["naglowek"].text(100), s["sigla"].text(200), s["tekst"].text(20000), s["refren"].text(500), s["werset"].text(2000)) }
+                    .filter { it.tekst.isNotBlank() }.sortedBy { Liturgia.KOLEJNOSC.indexOf(it.klucz).let { i -> if (i < 0) 99 else i } }
+                d to Liturgia.Teksty(d, meta["dzien"].text(300), meta["kolor"].text(40), v["zrodlo"].text(100), sek)
+            }.toMap()
         } catch (e: Exception) {
             zip.close()
             throw e
