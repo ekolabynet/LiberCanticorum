@@ -225,6 +225,7 @@ class PiesnActivity : BazaActivity() {
             menu.add(0, 11, 0, "◀").setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS)
             menu.add(0, 12, 0, "▶").setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS)
         }
+        menu.add(0, 4, 0, if (Ulubione.czy(this, piesn.title)) "★" else "☆").setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS)
         menu.add(0, 3, 1, "Dodaj do występu…")
         menu.add(0, 1, 1, "Szukaj nut w MuseScore")
         menu.add(0, 2, 2, "Ustawienia")
@@ -236,6 +237,8 @@ class PiesnActivity : BazaActivity() {
             1 -> SzukajActivity.szukajWMuseScore(this, piesn.title)
             2 -> startActivity(Intent(this, UstawieniaActivity::class.java))
             3 -> DoWystepu.piesn(this, paczka.file, piesn.index, piesn.title)
+            4 -> { val u = Ulubione.przelacz(this, piesn.title); item.title = if (u) "★" else "☆"
+                   Toast.makeText(this, if (u) "Dodano do ulubionych." else "Usunięto z ulubionych.", Toast.LENGTH_SHORT).show() }
             11 -> ProbaActivity.sasiednia(this, -1)
             12 -> ProbaActivity.sasiednia(this, 1)
             else -> return super.onOptionsItemSelected(item)

@@ -862,6 +862,7 @@ class ProbaActivity : BazaActivity() {
             menu.add(0, 11, 0, "◀").setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS)
             menu.add(0, 12, 1, "▶").setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS)
         }
+        menu.add(0, 16, 1, if (Ulubione.czy(this, title.toString())) "★" else "☆").setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS)
         menu.add(0, 1, 2, "Głosy")
         menu.add(0, 2, 3, "Ustawienia")
         menu.add(0, 13, 4, "Okno pieśni (tekst, pliki)")
@@ -878,6 +879,8 @@ class ProbaActivity : BazaActivity() {
         13 -> { otworzOknoPiesni(); true }
         14 -> { indeksPiesni()?.let { DoWystepu.piesn(this, File(intent.getStringExtra("paczka")!!), it, title.toString()) }; true }
         15 -> { pdfWInnej(); true }
+        16 -> { val u = Ulubione.przelacz(this, title.toString()); item.title = if (u) "★" else "☆"
+                Toast.makeText(this, if (u) "Dodano do ulubionych." else "Usunięto z ulubionych.", Toast.LENGTH_SHORT).show(); true }
         else -> super.onOptionsItemSelected(item)
     }
 

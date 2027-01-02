@@ -93,7 +93,22 @@ class MojeActivity : BazaActivity() {
     private fun otworz(w: Wiersz) {
         when {
             w.piesn >= 0 -> startActivity(Intent(this, PiesnActivity::class.java).putExtra("paczka", bib.moje.absolutePath).putExtra("piesn", w.piesn))
-            w.paczka != null -> startActivity(Intent(this, SzukajActivity::class.java).putExtra("paczka", w.paczka.absolutePath).putExtra("tryb", "teksty"))
+            w.paczka != null -> {
+                val f = w.paczka
+                val zest = runCatching { Paczka(f).use { p -> p.zestawy.map { it.nazwa } } }.getOrDefault(emptyList())
+                val opcje = listOf("Przeglądaj utwory tej paczki") + zest.map { "Występ „$it” – do innego występu…" } + "Pieśń z tej paczki – do występu…"
+                MaterialAlertDialogBuilder(this).setTitle(w.tytul).setItems(opcje.toTypedArray()) { _, k ->
+                    when {
+                        k == 0 -> startActivity(Intent(this, SzukajActivity::class.java).putExtra("paczka", f.absolutePath).putExtra("tryb", "teksty").putExtra("tylko", true))
+                        k <= zest.size -> DoWystepu.wystep(this, f, k - 1)
+                        else -> runCatching { Paczka(f).use { p -> p.songs.map { it.index to it.title } } }.getOrNull()?.let { ps ->
+                            MaterialAlertDialogBuilder(this).setTitle("Która pieśń?").setItems(ps.map { it.second }.toTypedArray()) { _, i ->
+                                DoWystepu.piesn(this, f, ps[i].first, ps[i].second)
+                            }.show()
+                        }
+                    }
+                }.show()
+            }
         }
     }
 

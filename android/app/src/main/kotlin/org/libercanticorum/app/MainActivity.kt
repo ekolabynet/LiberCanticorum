@@ -133,8 +133,11 @@ class MainActivity : BazaActivity() {
             setPadding(dp(context, 34), dp(context, 34), dp(context, 34), dp(context, 34))
         }
         ramka.addView(img, android.widget.FrameLayout.LayoutParams(-1, -1))
-        if (naIkonie != null) ramka.addView(tekst(naIkonie, MR.style.TextAppearance_Material3_HeadlineMedium, MR.attr.colorOnSurface).apply { gravity = android.view.Gravity.CENTER },
-            android.widget.FrameLayout.LayoutParams(-1, -1))
+        if (naIkonie != null) {                   // data na karcie zamiast ikony (bez nakładania)
+            img.visibility = View.GONE
+            ramka.addView(tekst(naIkonie, MR.style.TextAppearance_Material3_HeadlineMedium, MR.attr.colorPrimary).apply { gravity = android.view.Gravity.CENTER },
+                android.widget.FrameLayout.LayoutParams(-1, -1))
+        }
         l.addView(ramka, LinearLayout.LayoutParams(szer, dp(this, 150)))
         l.addView(tekst(tytul, MR.style.TextAppearance_Material3_LabelLarge).apply { maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END; setPadding(dp(context, 8), dp(context, 6), dp(context, 8), 0) },
             LinearLayout.LayoutParams(szer, -2))
@@ -148,6 +151,40 @@ class MainActivity : BazaActivity() {
         }
     }
 
+    private var dzienLit: java.time.LocalDate = java.time.LocalDate.now()
+
+    private fun wybierzDzien() {
+        android.app.DatePickerDialog(this, { _, y, m, d -> dzienLit = java.time.LocalDate.of(y, m + 1, d); odswiezSkroty() },
+            dzienLit.year, dzienLit.monthValue - 1, dzienLit.dayOfMonth).show()
+    }
+
+    private fun miniaturaPdf(img: android.widget.ImageView, f: File, i: Int) {
+        Thread {
+            val b = Ostatnie.miniatura(this, f, i, dp(this, 124))
+            if (b != null) runOnUiThread { img.imageTintList = null; img.setPadding(0, 0, 0, 0); img.scaleType = android.widget.ImageView.ScaleType.CENTER_CROP; img.setImageBitmap(b) }
+        }.start()
+    }
+
+    /** Paczki do szukania pieśni: baza, zaimportowane paczki, pobrane (bez kopii występów z telefonu). */
+    private fun paczkiPiesni() = (listOfNotNull(bib.baza()) + bib.paczki() + listOfNotNull(bib.moje.takeIf { it.exists() }))
+        .distinct().filterNot { it.name.startsWith("moj-wystep-") }
+
+    /** Pieśni o podanych kluczach tytułu (pierwsze trafienie: baza, potem paczki). */
+    private fun znajdzPiesni(klucze: Set<String>): Map<String, Triple<File, Int, String>> {
+        val wynik = HashMap<String, Triple<File, Int, String>>()
+        for (f in paczkiPiesni()) runCatching { Paczka(f).use { p -> p.songs.forEach { s ->
+            val k = Ulubione.klucz(s.title); if (k in klucze && k !in wynik) wynik[k] = Triple(f, s.index, s.title) } } }
+        return wynik
+    }
+
+    /** Pieśni z kategorii (np. okresu liturgicznego), bez powtórzeń tytułów. */
+    private fun piesniKategorii(kat: String): List<Triple<File, Int, String>> {
+        val wynik = LinkedHashMap<String, Triple<File, Int, String>>()
+        for (f in paczkiPiesni()) runCatching { Paczka(f).use { p -> p.songs.filter { it.kategoria.equals(kat, true) }.forEach { s ->
+            wynik.putIfAbsent(Ulubione.klucz(s.title), Triple(f, s.index, s.title)) } } }
+        return wynik.values.toList()
+    }
+
     private val miesiace = listOf("sty", "lut", "mar", "kwi", "maj", "cze", "lip", "sie", "wrz", "paź", "lis", "gru")
     private fun dzienMies(data: String) = runCatching { java.time.LocalDate.parse(data).let { "${it.dayOfMonth}\n${miesiace[it.monthValue - 1]}" } }.getOrNull()
 
@@ -157,13 +194,25 @@ class MainActivity : BazaActivity() {
         // utwory
         val ost = Ostatnie.lista(this)
         sekcja("Ostatnio otwierane utwory", { szukaj("teksty") }, ost.map { o ->
-            miniatura(o.tytul, "nuty", R.drawable.fa_music, { ProbaActivity.piesn(this, File(o.paczka), o.piesn) }, { img ->
-                Thread {
-                    val b = Ostatnie.miniatura(this, File(o.paczka), o.piesn, dp(this, 124))
-                    if (b != null) runOnUiThread { img.imageTintList = null; img.setPadding(0, 0, 0, 0); img.scaleType = android.widget.ImageView.ScaleType.CENTER_CROP; img.setImageBitmap(b) }
-                }.start()
-            })
+            miniatura(o.tytul, "nuty", R.drawable.fa_music, { ProbaActivity.piesn(this, File(o.paczka), o.piesn) }, { img -> miniaturaPdf(img, File(o.paczka), o.piesn) })
         }, "Otwarte pieśni pojawią się tutaj.")
+        // ulubione – szybki wybór
+        val ul = Ulubione.klucze(this)
+        if (ul.isNotEmpty()) {
+            val znalezione = znajdzPiesni(ul.toSet()).let { m -> ul.mapNotNull { m[it] } }
+            sekcja("★ Ulubione", { startActivity(Intent(this, SzukajActivity::class.java).putExtra("paczka", (bib.baza() ?: bib.moje).absolutePath)
+                .putExtra("tryb", "teksty").putExtra("ulubione", true)) }, znalezione.take(20).map { (f, i, t) ->
+                miniatura(t, "ulubiona", R.drawable.fa_music, { ProbaActivity.piesn(this, f, i) }, { img -> miniaturaPdf(img, f, i) })
+            })
+        }
+        // dzień liturgiczny (bez internetu) i pieśni pasujące do okresu
+        val dz = org.libercanticorum.core.Liturgia.dzien(dzienLit)
+        val propozycje = if (dz.kategoria.isBlank()) emptyList() else piesniKategorii(dz.kategoria).take(15)
+        val kartaDnia = miniatura(DaneWystepu.opis(DaneWystepu.Dane(dzienLit.toString(), "", "")), dz.opis + " · dotknij – inny dzień",
+            R.drawable.fa_calendar_days, { wybierzDzien() }, naIkonie = dzienMies(dzienLit.toString()))
+        sekcja("Dzień liturgiczny", if (dz.kategoria.isNotBlank()) ({ startActivity(Intent(this, SzukajActivity::class.java)
+            .putExtra("paczka", (bib.baza() ?: bib.moje).absolutePath).putExtra("tryb", "teksty").putExtra("kategoria", dz.kategoria)) }) else null,
+            listOf(kartaDnia) + propozycje.map { (f, i, t) -> miniatura(t, dz.kategoria, R.drawable.fa_music, { ProbaActivity.piesn(this, f, i) }, { img -> miniaturaPdf(img, f, i) }) })
         // występy
         val w = runCatching { KalendarzActivity.wystepy(bib, this) }.getOrDefault(emptyList())
         val nadchodzace = w.filter { !it.minal }.take(10)
@@ -191,7 +240,7 @@ class MainActivity : BazaActivity() {
                 }
             }
         }
-        sekcja("Liturgia dnia" + (nadchodzace.firstOrNull()?.let { " – ${it.nazwa}" } ?: ""), null, teksty,
+        sekcja("Teksty dnia" + (nadchodzace.firstOrNull()?.let { " – ${it.nazwa}" } ?: ""), null, teksty,
             "Teksty dnia (psalm, aklamacja) przychodzą z zestawem z komputera – pojawią się tu dla najbliższego występu.")
         // zestawy: ułożone w telefonie i minione
         val zestawy = w.filter { it.plik.name.startsWith("moj-wystep-") } + w.filter { it.minal && !it.plik.name.startsWith("moj-wystep-") }.takeLast(8).reversed()

@@ -8,6 +8,19 @@ i nauki. Działa bez internetu.
 Kolejne wersje z GitHuba instalują się na poprzednią bez odinstalowywania (od budowania ze stałym kluczem, styczeń 2027).
 Odcisk klucza jest w podsumowaniu każdego budowania w zakładce Actions.
 
+## Wersja 0.13.0: utwory z paczek, ulubione, dzień liturgiczny, dodawanie do występu wszędzie
+
+- **Utwory z zaimportowanych paczek** na liście Utworów (ustawienie „Pokazuj utwory z paczek”, domyślnie włączone):
+  bez scalania z bazą – różne wersje i aranżacje nut zostają osobno; pod tytułem podpis paczki. Grupowanie także
+  „według paczki”.
+- **Ulubione:** ☆ / ★ w oknie pieśni i w oknie nut; sekcja „★ Ulubione” na ekranie startowym; filtr „★ Ulubione”.
+- **Dzień liturgiczny** na ekranie startowym (bez internetu, jak w programie na komputerze): okres, rok A/B/C i I/II;
+  dotknięcie karty – inny dzień; obok **pieśni pasujące do okresu** (z kategorii), „Wszystkie” – lista z tym filtrem.
+- **Dodawanie do występu wszędzie:** w zestawie „➕ Dodaj do tego występu” (pieśń z bazy i paczek, plik z telefonu,
+  z paczki – cały występ albo pieśń); w oknie zmiany występu „➕ Plik z telefonu” i „➕ Z paczki”; w oknie paczek –
+  „Występ … do innego występu” i „Pieśń z tej paczki – do występu”; przy imporcie paczki „Do występu…”.
+- Karta występu: data bez nakładania na ikonę.
+
 ## Wersja 0.12.0: ekran startowy z miniaturami, utwór otwiera nuty, poprawki dodawania do występu
 
 - **Ekran startowy – przewijane sekcje z miniaturami** (jak w aplikacji MuseScore): **ostatnio otwierane utwory**

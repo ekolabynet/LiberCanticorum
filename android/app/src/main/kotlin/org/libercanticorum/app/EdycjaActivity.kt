@@ -27,6 +27,22 @@ class EdycjaActivity : BazaActivity() {
     private lateinit var lista: LinearLayout
     private var zmiany = false
 
+    /** Plik z telefonu do występu: nuty (MusicXML, PDF, MIDI…) – nowa pieśń w pobranych; paczka – jej występ. */
+    private val wybierzPlik = registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri == null) return@registerForActivityResult
+        val bib = Biblioteka(this)
+        runCatching { bib.importuj(contentResolver, uri) }.onSuccess { r ->
+            when (r) {
+                is Biblioteka.Wynik.Plik -> {
+                    val tyt = org.libercanticorum.core.Rozpoznaj.tytul(r.nazwa)
+                    val i = bib.dolacz(r, tyt)
+                    wybierzCzesc { cz -> w.pozycje.add(w.pozycje.size, MojeWystepy.Poz(cz, tyt, bib.moje.name, i)); przeniesDoCzesci(w.pozycje.size - 1); zmiany = true; odswiez() }
+                }
+                is Biblioteka.Wynik.Pakiet -> zPaczki(r.plik)
+            }
+        }.onFailure { e -> MaterialAlertDialogBuilder(this).setTitle("Nie udało się dodać").setMessage(e.message).setPositiveButton("OK", null).show() }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val id = intent.getStringExtra("id")
@@ -40,6 +56,10 @@ class EdycjaActivity : BazaActivity() {
             addView(przycisk("➕  Pieśń", "tonalny") { dodajPiesn(w.pozycje.size) }, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = dp(context, 6) })
             addView(przycisk("➕  Tekst", "tonalny") { dodajTekst(w.pozycje.size) }, LinearLayout.LayoutParams(0, -2, 1f))
         })
+        l.addView(LinearLayout(this).apply {
+            addView(przycisk("➕  Plik z telefonu", "obrys") { wybierzPlik.launch(arrayOf("*/*")) }, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = dp(context, 6) })
+            addView(przycisk("➕  Z paczki", "obrys") { wybierzPaczke() }, LinearLayout.LayoutParams(0, -2, 1f))
+        })
         val dol = przycisk("✔  Gotowe – zapisz i otwórz występ", "wypelniony") { gotowe() }
         setContentView(LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -47,6 +67,33 @@ class EdycjaActivity : BazaActivity() {
             addView(dol, LinearLayout.LayoutParams(-1, -2).apply { setMargins(dp(context, 12), dp(context, 4), dp(context, 12), dp(context, 12)) })
         })
         odswiez()
+        when (intent.getStringExtra("dodaj")) {              // wejście z „Dodaj do tego występu”
+            "piesn" -> dodajPiesn(w.pozycje.size)
+            "plik" -> wybierzPlik.launch(arrayOf("*/*"))
+            "paczka" -> wybierzPaczke()
+        }
+    }
+
+    /** Paczka w telefonie → jej występ (pozycje na koniec) albo pojedyncza pieśń. */
+    private fun wybierzPaczke() {
+        val bib = Biblioteka(this)
+        val pliki = bib.paczki().filterNot { it.name.startsWith("moj-wystep-") || it == bib.moje }
+        if (pliki.isEmpty()) { Toast.makeText(this, "Nie ma paczek w telefonie.", Toast.LENGTH_SHORT).show(); return }
+        val opisy = pliki.map { f -> runCatching { Paczka(f).use { p -> (p.zestawy.firstOrNull()?.let { "${it.nazwa} ${it.data}".trim() } ?: "Paczka z ${p.created.take(10)}") + " · ${p.songs.size} pieśni" } }.getOrDefault(f.name) }
+        MaterialAlertDialogBuilder(this).setTitle("Z której paczki?").setItems(opisy.toTypedArray()) { _, k -> zPaczki(pliki[k]) }.show()
+    }
+
+    private fun zPaczki(f: File) {
+        val (zest, piesni) = runCatching { Paczka(f).use { p -> p.zestawy.map { it.nazwa } to p.songs.map { it.index to it.title } } }.getOrNull() ?: return
+        val opcje = zest.map { "Cały występ „$it”" } + piesni.map { it.second }
+        MaterialAlertDialogBuilder(this).setTitle("Co dodać?").setItems(opcje.toTypedArray()) { _, k ->
+            if (k < zest.size) {
+                runCatching { Paczka(f).use { p -> MojeWystepy.zZestawu(p, k).pozycje } }.onSuccess { w.pozycje.addAll(it); zmiany = true; odswiez() }
+            } else {
+                val (idx, tyt) = piesni[k - zest.size]
+                wybierzCzesc { cz -> w.pozycje.add(MojeWystepy.Poz(cz, tyt, f.name, idx)); przeniesDoCzesci(w.pozycje.size - 1); zmiany = true; odswiez() }
+            }
+        }.show()
     }
 
     private fun odswiez() {
@@ -231,7 +278,7 @@ class EdycjaActivity : BazaActivity() {
     }
 
     companion object {
-        fun otworz(c: Context, id: String) = c.startActivity(Intent(c, EdycjaActivity::class.java).putExtra("id", id))
+        fun otworz(c: Context, id: String, dodaj: String? = null) = c.startActivity(Intent(c, EdycjaActivity::class.java).putExtra("id", id).putExtra("dodaj", dodaj))
 
         /** Paczka występu przez udostępnianie (mail, Dysk, komunikator) – do programu na komputerze. */
         fun wyslij(a: android.app.Activity, f: File, nazwa: String) {

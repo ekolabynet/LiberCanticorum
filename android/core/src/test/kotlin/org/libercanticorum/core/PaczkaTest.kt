@@ -392,3 +392,18 @@ class KategorieTest {
         assertTrue(Kategorie.porzadek(listOf("Części stałe", "x")) < Kategorie.porzadek(listOf("Pieśni", "Maryjne")))
     }
 }
+
+class LiturgiaTest {
+    @Test fun okresy() {
+        assertEquals(java.time.LocalDate.of(2027, 3, 28), Liturgia.wielkanoc(2027))
+        assertEquals(java.time.LocalDate.of(2026, 11, 29), Liturgia.poczatekAdwentu(2026))
+        assertEquals("Okres Narodzenia Pańskiego", Liturgia.dzien(java.time.LocalDate.of(2027, 1, 2)).okres)
+        assertEquals("Boże Narodzenie", Liturgia.dzien(java.time.LocalDate.of(2027, 1, 2)).kategoria)
+        assertEquals("Okres zwykły", Liturgia.dzien(java.time.LocalDate.of(2027, 1, 20)).okres)
+        assertEquals("Wielki Post", Liturgia.dzien(java.time.LocalDate.of(2027, 2, 10)).okres)       // Środa Popielcowa 2027
+        assertEquals("Triduum Paschalne", Liturgia.dzien(java.time.LocalDate.of(2027, 3, 26)).okres)
+        assertEquals("Okres wielkanocny", Liturgia.dzien(java.time.LocalDate.of(2027, 5, 16)).okres)  // Zesłanie Ducha Św.
+        assertEquals("Adwent", Liturgia.dzien(java.time.LocalDate.of(2026, 12, 6)).okres)
+        assertEquals("B", Liturgia.dzien(java.time.LocalDate.of(2027, 1, 2)).rokNiedzielny)          // rok liturgiczny 2027 – B (jak w programie)
+    }
+}

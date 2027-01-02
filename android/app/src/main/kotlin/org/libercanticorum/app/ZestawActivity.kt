@@ -9,6 +9,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.BaseAdapter
 import android.widget.FrameLayout
+import android.widget.LinearLayout
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import org.libercanticorum.core.Material
 import org.libercanticorum.core.Paczka
@@ -47,8 +48,10 @@ class ZestawActivity : BazaActivity() {
         if (prawdziwy) {                                 // zmiana występu w telefonie (próba, bez komputera)
             list.addHeaderView(FrameLayout(this).apply {
                 setPadding(dp(context, 16), 0, dp(context, 16), dp(context, 4))
-                addView(przycisk(if (lokalnyId != null) "✎  Zmień występ (kolejność, pieśni, uwagi)" else "✎  Zmień występ – kopia w telefonie", "obrys") { zmien() },
-                    FrameLayout.LayoutParams(-1, -2))
+                addView(LinearLayout(context).apply {
+                    addView(przycisk("➕  Dodaj do tego występu", "tonalny") { dodajDoWystepu() }, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = dp(context, 6) })
+                    addView(przycisk("✎  Zmień", "obrys") { zmien() }, LinearLayout.LayoutParams(-2, -2))
+                }, FrameLayout.LayoutParams(-1, -2))
             }, null, false)
         }
         if (prawdziwy && lokalnyId == null) {           // dane występu: dopisz, gdy brakuje; popraw w każdej chwili
@@ -84,15 +87,22 @@ class ZestawActivity : BazaActivity() {
     private fun wystep(@Suppress("UNUSED_PARAMETER") i: Int) = ProbaActivity.odPoczatku(this, paczka.file, intent.getIntExtra("zestaw", 0))
 
     /** Występ zmieniony w telefonie – od razu do edycji; z paczki z komputera – najpierw kopia w telefonie. */
-    private fun zmien() {
+    /** Dodanie do tego występu: pieśń z bazy i paczek, plik z telefonu (MusicXML, PDF, MIDI, paczka) albo występ z paczki. */
+    private fun dodajDoWystepu() {
+        val opcje = listOf("piesn" to "Pieśń z bazy i paczek w telefonie", "plik" to "Plik z telefonu (MusicXML, PDF, MIDI, paczka)",
+            "paczka" to "Z paczki w telefonie (cały występ albo pieśń)")
+        MaterialAlertDialogBuilder(this).setTitle("Dodaj do tego występu").setItems(opcje.map { it.second }.toTypedArray()) { _, k -> zmien(opcje[k].first) }.show()
+    }
+
+    private fun zmien(dodaj: String? = null) {
         val id = paczka.lokalny["id"] as? String
-        if (id != null && MojeWystepy.wczytaj(this, id) != null) { EdycjaActivity.otworz(this, id); finish(); return }
+        if (id != null && MojeWystepy.wczytaj(this, id) != null) { EdycjaActivity.otworz(this, id, dodaj); finish(); return }
         val zi = intent.getIntExtra("zestaw", 0)
         if (paczka.zestawy.getOrNull(zi) == null) return
         runCatching {
             val w = MojeWystepy.zZestawu(paczka, zi)
             MojeWystepy.zapisz(this, w)
-            EdycjaActivity.otworz(this, w.id)
+            EdycjaActivity.otworz(this, w.id, dodaj)
             finish()
         }.onFailure { e -> MaterialAlertDialogBuilder(this).setTitle("Nie udało się").setMessage(e.message).setPositiveButton("OK", null).show() }
     }

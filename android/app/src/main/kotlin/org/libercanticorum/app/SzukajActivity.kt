@@ -50,7 +50,7 @@ class SzukajActivity : BazaActivity() {
 
     private val MATERIALY = listOf(
         "xml" to "🎼 Nuty z akordami (MusicXML, z MuseScore)", "pdf" to "📄 Nuty PDF", "midi" to "🎹 MIDI (nauka głosów)",
-        "nagrania" to "🎧 Nagrania", "tekst" to "📝 Z tekstem", "pobrane" to "📥 Pobrane na telefonie",
+        "nagrania" to "🎧 Nagrania", "tekst" to "📝 Z tekstem", "pobrane" to "📥 Pobrane na telefonie", "ulubione" to "★ Ulubione",
     )
 
     private fun tagi(s: Piesn) = s.tagi.split(',', ';', '\n').map { it.trim() }.filter { it.isNotEmpty() }
@@ -63,6 +63,7 @@ class SzukajActivity : BazaActivity() {
             "nagrania" -> if (s.nagrania().isEmpty()) return false
             "tekst" -> if (s.refren.isBlank() && s.zwrotki.isBlank()) return false
             "pobrane" -> if (p.rodzaj != "moje") return false
+            "ulubione" -> if (!Ulubione.czy(this, s.title)) return false
         }
         val wybraneTagi = filtry.filter { it.startsWith("tag:") }.map { it.removePrefix("tag:") }
         return wybraneTagi.isEmpty() || (tagi(s) + s.kategoria).any { it in wybraneTagi }
@@ -113,11 +114,17 @@ class SzukajActivity : BazaActivity() {
         val path = intent.getStringExtra("paczka") ?: return finish()
         tryb = intent.getStringExtra("tryb") ?: "teksty"
         filtry += prefs.getStringSet("filtry:$tryb", emptySet()).orEmpty()
+        intent.getStringExtra("kategoria")?.takeIf { it.isNotBlank() }?.let { filtry.removeAll { f -> f.startsWith("tag:") }; filtry += "tag:$it" }
+        if (intent.getBooleanExtra("ulubione", false)) filtry += "ulubione"
         zwiniete += prefs.getStringSet("zwiniete", emptySet()).orEmpty()
         rozwinieteDomyslnie = prefs.getBoolean("rozwiniete", false)
         grupuj = prefs.getString("grupuj", "kategorie") ?: "kategorie"
         val bib = Biblioteka(this)
-        for (f in listOf(File(path), bib.moje).distinct().filter { it.exists() }) {
+        // baza (albo wskazana paczka), pobrane i – jeśli włączone – utwory z zaimportowanych paczek (inne wersje, aranżacje)
+        val tylkoTa = intent.getBooleanExtra("tylko", false)
+        val zPaczek = !tylkoTa && prefs.getBoolean("z_paczek", true)
+        val dodatkowe = if (zPaczek) bib.paczki().filterNot { it.name.startsWith("moj-wystep-") } else emptyList()
+        for (f in (listOf(File(path)) + dodatkowe + listOf(bib.moje)).distinct().filter { it.exists() }) {
             runCatching { Paczka(f) }.onSuccess { p -> paczki += p; indeksy += p to Szukaj.Indeks(p.songs) }
         }
         if (paczki.isEmpty()) return toastFinish("Nie można otworzyć paczki.")
@@ -190,6 +197,7 @@ class SzukajActivity : BazaActivity() {
             val drzewo = LinkedHashMap<List<String>, MutableList<Pair<Paczka, Piesn>>>()
             wyniki.forEach { ps ->
                 val sc = if (ps.first.rodzaj == "moje") listOf(listOf(POBRANE))
+                         else if (grupuj == "paczka") listOf(listOf(nazwaPaczki(ps.first)))
                          else org.libercanticorum.core.Kategorie.sciezki(ps.second, grupuj, tagi(ps.second))
                 sc.forEach { drzewo.getOrPut(it) { ArrayList() } += ps }
             }
@@ -269,11 +277,28 @@ class SzukajActivity : BazaActivity() {
         }
     }
 
+    /** Nazwa paczki do podpisu: baza, pobrane albo występ z paczki (nazwa i data). */
+    private val nazwyPaczek = HashMap<String, String>()
+    private fun nazwaPaczki(p: Paczka): String = nazwyPaczek.getOrPut(p.file.path) {
+        when {
+            p.rodzaj == "moje" -> POBRANE
+            p.file == paczki.firstOrNull()?.file -> if (p.rodzaj == "baza") "Baza" else "Paczka"
+            p.zestawy.isNotEmpty() -> "Paczka: " + p.zestawy.first().let { z -> z.nazwa + (z.data.ifBlank { null }?.let { " ($it)" } ?: "") }
+            else -> "Paczka z " + p.created.take(10)
+        }
+    }
+
     private fun wierszUtworu(p: Paczka, s: Piesn): View = LinearLayout(this).apply {
         gravity = android.view.Gravity.CENTER_VERTICAL
         setPadding(dp(context, 20), dp(context, 9), dp(context, 16), dp(context, 9))
-        addView(tekst(s.title, com.google.android.material.R.style.TextAppearance_Material3_BodyLarge).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END },
-            LinearLayout.LayoutParams(0, -2, 1f))
+        val zPaczki = p.file != paczki.firstOrNull()?.file && p.rodzaj != "moje"
+        addView(LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(tekst((if (Ulubione.czy(context, s.title)) "★ " else "") + s.title, com.google.android.material.R.style.TextAppearance_Material3_BodyLarge)
+                .apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END })
+            if (zPaczki) addView(tekst(nazwaPaczki(p), com.google.android.material.R.style.TextAppearance_Material3_LabelSmall, com.google.android.material.R.attr.colorOnSurfaceVariant)
+                .apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END })
+        }, LinearLayout.LayoutParams(0, -2, 1f))
         val w = wyposazenie(p, s)
         addView(ikonki(w, 15))
         contentDescription = s.title + if (w.isNotEmpty()) ": " + w.joinToString(", ") { it.second } else ""
@@ -294,6 +319,8 @@ class SzukajActivity : BazaActivity() {
 
     override fun onCreateOptionsMenu(menu: Menu): Boolean {
         menu.add(0, 5, 0, "Grupuj według…")
+        if (!intent.getBooleanExtra("tylko", false))
+            menu.add(0, 6, 0, "Pokazuj utwory z paczek").setCheckable(true).isChecked = prefs.getBoolean("z_paczek", true)
         menu.add(0, 3, 0, "Rozwiń / zwiń wszystkie")
         menu.add(0, 4, 0, "Pobrane i paczki")
         menu.add(0, 2, 0, if (filtry.isEmpty()) "Filtry" else "Filtry (${filtry.size})").setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS)
@@ -309,9 +336,12 @@ class SzukajActivity : BazaActivity() {
             prefs.edit().putBoolean("rozwiniete", rozwinieteDomyslnie).putStringSet("zwiniete", emptySet()).apply(); szukaj(zapytanie); return true
         }
         if (item.itemId == 4) { startActivity(Intent(this, MojeActivity::class.java)); return true }
+        if (item.itemId == 6) {
+            prefs.edit().putBoolean("z_paczek", !prefs.getBoolean("z_paczek", true)).apply(); recreate(); return true
+        }
         if (item.itemId == 5) {
             val opcje = listOf("kategorie" to "Kategorie (części stałe, okresy, pieśni, śpiewniki)", "tagi" to "Tagi",
-                "spiewnik" to "Śpiewnik pochodzenia", "alfabet" to "Alfabet")
+                "spiewnik" to "Śpiewnik pochodzenia", "paczka" to "Paczka (baza, paczki występów)", "alfabet" to "Alfabet")
             MaterialAlertDialogBuilder(this).setTitle("Grupuj według")
                 .setSingleChoiceItems(opcje.map { it.second }.toTypedArray(), opcje.indexOfFirst { it.first == grupuj }.coerceAtLeast(0)) { d, i ->
                     grupuj = opcje[i].first; prefs.edit().putString("grupuj", grupuj).apply(); d.dismiss(); szukaj(zapytanie)
