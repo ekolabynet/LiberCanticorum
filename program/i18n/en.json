@@ -2246,6 +2246,18 @@
   "MuseScore przygotowuje nuty na telefon (MusicXML, PDF, MIDI)…": "MuseScore is preparing scores for the phone (MusicXML, PDF, MIDI)…",
   "Pomiń": "Skip",
   "Paczka ma też występy: {a}. Dodać je do zapisanych występów (Kalendarz)?\n\nWystępy o tej samej nazwie i dacie, które już są w bazie, zostaną pominięte.": "The package also contains performances: {a}. Add them to saved performances (Calendar)?\n\nPerformances with the same name and date that are already in the library will be skipped.",
-  "\n\nDodane występy: {a} (Kalendarz).": "\n\nPerformances added: {a} (Calendar)."
+  "\n\nDodane występy: {a} (Kalendarz).": "\n\nPerformances added: {a} (Calendar).",
+  "Music PDF: ": "Music PDF: ",
+  "🎵 Utwórz Music PDF (nuty + MusicXML + MIDI + MP3 głosów)…": "🎵 Create Music PDF (score + MusicXML + MIDI + voice MP3s)…",
+  "Music PDF tworzy MuseScore – wskaż go w Ustawienia → MuseScore.": "Music PDF is made by MuseScore – set it in Settings → MuseScore.",
+  "Zapisz Music PDF": "Save Music PDF",
+  "Music PDF: MuseScore przygotowuje nuty i nagrania (to może potrwać kilka minut)…": "Music PDF: MuseScore is preparing the score and recordings (this may take a few minutes)…",
+  "Nie udało się utworzyć Music PDF.": "Could not create the Music PDF.",
+  "tylko całość": "full score only",
+  "Zapisano Music PDF: ": "Music PDF saved: ",
+  "Zapisano Music PDF.\nNagrania głosów: {g}\n\nDodać go też do plików tej pieśni?": "Music PDF saved.\nVoice recordings: {g}\n\nAlso add it to this song's files?",
+  "Music PDF": "Music PDF",
+  "z Music PDF": "from Music PDF",
+  "Music PDF: dodano nuty MusicXML z jego środka ({n}).": "Music PDF: added the MusicXML score from inside it ({n})."
  }
 }

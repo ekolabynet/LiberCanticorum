@@ -434,3 +434,21 @@ class UkladTest {
         assertEquals("jeden", MusicXml.uklad("""<score-partwise><part id="P1"><measure><note><pitch><step>C</step><octave>4</octave></pitch><voice>1</voice></note></measure></part></score-partwise>"""))
     }
 }
+
+class MusicPdfTest {
+    @Test fun zalaczniki() {
+        val m = java.io.File("/tmp/mpdf/music.pdf").takeIf { it.exists() }?.readBytes()
+        if (m != null) {
+            val z = MusicPdf.zalaczniki(m)
+            assertEquals(listOf("calosc.mp3", "glos-Alt.mp3", "glos-Sopran.mp3", "music-pdf.json", "nuty.mid", "nuty.mxl"), z.keys.sorted())
+            assertEquals("ID3s", String(z["glos-Sopran.mp3"]!!))
+            assertEquals(listOf("Sopran" to "glos-Sopran.mp3", "Alt" to "glos-Alt.mp3"), MusicPdf.glosy(z))
+            assertTrue(MusicPdf.jest(m))
+            assertTrue(MusicXml.tekst(z["nuty.mxl"]!!).contains("score-partwise"))
+        }
+        val f = java.io.File("/tmp/mpdf/flate.pdf").takeIf { it.exists() }?.readBytes()
+        if (f != null) assertEquals("<score-partwise>flate</score-partwise>".repeat(50), String(MusicPdf.zalaczniki(f)["nuty.mxl"]!!))
+        assertTrue(MusicPdf.zalaczniki("%PDF-1.4 nic".toByteArray()).isEmpty())
+        assertTrue(MusicPdf.zalaczniki(ByteArray(3)).isEmpty())
+    }
+}

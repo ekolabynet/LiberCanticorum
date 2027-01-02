@@ -8,6 +8,15 @@ i nauki. Działa bez internetu.
 Kolejne wersje z GitHuba instalują się na poprzednią bez odinstalowywania (od budowania ze stałym kluczem, styczeń 2027).
 Odcisk klucza jest w podsumowaniu każdego budowania w zakładce Actions.
 
+## Wersja 0.16.0: Music PDF
+
+- **Music PDF** (tworzy program na komputerze 0.65.6): nuty PDF z MusicXML, MIDI i nagraniami MP3 głosów w środku.
+- Dodanie Music PDF z telefonu (do nowej albo istniejącej pieśni) wyjmuje od razu z jego środka nuty MusicXML,
+  MIDI i nagrania – są w Pobranych przy tej pieśni: aranżacja MXL z głosami, odsłuch całości i każdego głosu.
+- Music PDF z paczki: w oknie pieśni, blok Pliki → ⋮ → „Music PDF: wyjmij nuty MusicXML i nagrania”.
+- Czytnik załączników PDF jest mały i ostrożny: tylko zwykły zapis obiektów, bez sieci, z limitami wielkości.
+  PDF, którego nie umie przeczytać, pozostaje zwykłymi nutami.
+
 ## Wersja 0.15.0: aranżacje, ponowne rozpoznanie głosów, pełne okno pieśni w blokach
 
 - **Nazwy i podział głosów zapamiętane dla pliku nut** (po sumie kontrolnej), a nie dla tytułu – stare nazwy
@@ -313,8 +322,8 @@ APK: `android/app/build/outputs/apk/debug/app-debug.apk`.
    - tryb próby z dużymi przyciskami S / A / T / B / wszystkie.
 5. Nagrania (MP3 głosów i wykonań) z tempem i pętlą.
 6. W drugą stronę: układanie i poprawianie występów na telefonie, notatki, eksport do programu na komputerze.
-7. **Music PDF:** nuty PDF z załączonymi w środku MusicXML, MIDI i nagraniami MP3 głosów (osobno i razem) –
-   zwykła przeglądarka pokazuje nuty, Liber Canticorum odtwarza głosy; tworzy program na komputerze.
+7. ✅ (0.16.0, komputer 0.65.6) **Music PDF:** nuty PDF z MusicXML, MIDI i nagraniami MP3 głosów w środku.
+   Dalej: nagrania głosów w oknie nut (przełączanie MIDI / MP3), Music PDF całego występu.
 8. Miniatury aranżacji w oknie pieśni.
 9. **Koło kwintowe:** okno z kołem kwintowym, akordami w wybranej tonacji (stopnie I–VII) i klawiaturą pokazującą dźwięki akordu.
 10. Prosty edytor melodii, z wpisywaniem jak w MuseScore (litery C D E F G A H, cyfry to długości) – zapis MusicXML do komputera.

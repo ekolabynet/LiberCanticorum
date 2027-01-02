@@ -121,10 +121,37 @@ class Biblioteka(private val ctx: Context) {
     /** Dołącza pobrany plik do pieśni [tytul] w „Pobranych na telefonie”. */
     fun dolacz(w: Wynik.Plik, tytul: String, zrodlo: String = ""): Int {
         try {
-            return Moje.dodaj(moje, tytul, w.nazwa, w.tmp, program, zrodlo)
+            val i = Moje.dodaj(moje, tytul, w.nazwa, w.tmp, program, zrodlo)
+            runCatching { zMusicPdf(w.tmp, w.nazwa, tytul) }
+            return i
         } finally {
             w.tmp.delete()
         }
+    }
+
+    /**
+     * Music PDF: nuty MusicXML, MIDI i nagrania MP3 (całość i głosy) z jego środka – osobne pliki pieśni [tytul]
+     * w Pobranych (aranżacja z głosami, odsłuch). Zwykły PDF – nic się nie dzieje. Zwraca liczbę dodanych plików.
+     */
+    fun zMusicPdf(pdf: File, nazwa: String, tytul: String): Int {
+        if (!nazwa.lowercase().endsWith(".pdf") || pdf.length() !in 16..(100L * 1024 * 1024)) return 0
+        val z = org.libercanticorum.core.MusicPdf.zalaczniki(pdf.readBytes())
+        if (z.isEmpty()) return 0
+        val glosy = org.libercanticorum.core.MusicPdf.glosy(z).associate { (n, p) -> p to n }
+        val stem = nazwa.substringBeforeLast('.').removeSuffix(" (Music PDF)")
+        var n = 0
+        for ((k, dane) in z) {
+            val ext = k.substringAfterLast('.', "").lowercase()
+            val cel = when {
+                ext == "mxl" || ext == "musicxml" -> "$stem.mxl".takeIf { ext == "mxl" } ?: "$stem.musicxml"
+                ext == "mid" || ext == "midi" -> "$stem.mid"
+                ext == "mp3" -> "$stem – " + (glosy[k] ?: if (k == "calosc.mp3") "całość" else k.substringBeforeLast('.')) + ".mp3"
+                else -> continue
+            }
+            val t = File(cache, "musicpdf-" + System.nanoTime() + "." + ext)
+            try { t.writeBytes(dane); Moje.dodaj(moje, tytul, cel, t, program, "Music PDF"); n++ } finally { t.delete() }
+        }
+        return n
     }
 
     fun usunZMoich(piesn: Int, plik: Int) = Moje.usun(moje, piesn, plik, program)

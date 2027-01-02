@@ -65,7 +65,7 @@ from PySide6.QtWidgets import (QApplication, QCheckBox, QColorDialog, QComboBox,
 
 APP_NAME = "Liber Canticorum"
 APP_MOTTO = "wolny śpiewnik liturgiczny dla muzyków, chórów i wspólnot Kościoła"
-VERSION = "0.65.5"
+VERSION = "0.65.6"
 # Linie wydań: parzysta druga liczba (0.64, 0.66…) – wersja stabilna, tylko poprawki błędów;
 # nieparzysta (0.65, 0.67…) – wersja rozwojowa z nowymi funkcjami do wypróbowania.
 VERSION_LINE = "stabilna" if int(VERSION.split(".")[1]) % 2 == 0 else "rozwojowa"
@@ -6895,6 +6895,8 @@ def make_foldable(gb, key, settings):
 
 class MainWindow(QMainWindow):
     _conv_done = Signal(int, bytes, bytes, bytes)          # konwersja MuseScore zakończona (z wątku w tle)
+    _mpdf_done = Signal(object, object)                     # Music PDF gotowy: (bajty albo None, błąd albo None)
+    _mpdf_step = Signal(str)
     ALL = "— wszystkie —"
     NONE_CAT = "(bez kategorii)"
 
@@ -6922,6 +6924,8 @@ class MainWindow(QMainWindow):
         self.combo_timer = QTimer(self, singleShot=True, interval=250, timeout=self._combo_sync)
         self.thumb_timer = QTimer(self, interval=10, timeout=self._pilot_thumb_step)
         self._conv_done.connect(self._on_conv_done)
+        self._mpdf_done.connect(self._on_music_pdf)
+        self._mpdf_step.connect(lambda t: self.statusBar().showMessage(_ui("Music PDF: ") + t))
         self.setAcceptDrops(True)
         self.rebuild_timer = QTimer(self, singleShot=True, interval=250, timeout=self.rebuild_deck)
         self._build_ui()
@@ -12299,6 +12303,9 @@ td.title b{{font-size:1.05em}}.small{{color:#888;font-size:.82em}}td.key b{{whit
         m.addAction(_ui("➜ Te nuty to inna pieśń – zapisz jako nową pieśń…"), lambda: self._move_arrangement(stem, True))
         m.addAction(_ui("➜ Przenieś te nuty do innej pieśni…"), lambda: self._move_arrangement(stem, False))
         m.addSeparator()
+        if name.lower().endswith(SCORE_EXT):
+            m.addAction(_ui("🎵 Utwórz Music PDF (nuty + MusicXML + MIDI + MP3 głosów)…"), self.make_music_pdf)
+            m.addSeparator()
         for txt, fn in (("👁 Podgląd nut", self.preview_attachment), ("Otwórz w programie (MuseScore…)", self.open_attachment),
                         ("MIDI – odtwarzanie głosów…", self.play_midi), ("Wersja / aranżacja (opis)…", self.describe_attachment),
                         ("Zapisz jako…", self.save_attachment), ("Usuń", self.delete_attachment)):
@@ -12432,6 +12439,7 @@ td.title b{{font-size:1.05em}}.small{{color:#888;font-size:.82em}}td.key b{{whit
         for p in paths:
             aid = self.db.add_attachment(self.song['id'], p)
             self.convert_in_background(aid)
+            self._music_pdf_extract(self.song['id'], aid)
         self.pilot_invalidate()
         self.refresh_media()
         self.refresh_list()
@@ -12526,6 +12534,65 @@ td.title b{{font-size:1.05em}}.small{{color:#888;font-size:.82em}}td.key b{{whit
                     return
         if path and not QDesktopServices.openUrl(QUrl.fromLocalFile(path)):
             QMessageBox.warning(self, APP_NAME, "Brak programu do otwarcia tego pliku (np. MuseScore dla .mscz).")
+
+    def make_music_pdf(self):
+        """Music PDF z zaznaczonego pliku MuseScore / MusicXML: nuty PDF z MusicXML, MIDI i MP3 (całość i głosy) w środku."""
+        it = self.att_list.currentItem()
+        if not it:
+            return
+        a = self.db.attachment(it.data(Qt.UserRole))
+        exe = self.musescore()
+        if not a or not exe:
+            QMessageBox.information(self, APP_NAME, _ui("Music PDF tworzy MuseScore – wskaż go w Ustawienia → MuseScore."))
+            return
+        stem = os.path.splitext(a['name'])[0]
+        path, _ = QFileDialog.getSaveFileName(self, _ui("Zapisz Music PDF"),
+                                              os.path.join(os.path.expanduser("~"), stem + ".pdf"), "PDF (*.pdf)")
+        if not path:
+            return
+        self._mpdf_cel = (path, (self.song or {}).get('id'), stem)
+        name, data = a['name'], bytes(a['data'] or b'')
+        self.statusBar().showMessage(_ui("Music PDF: MuseScore przygotowuje nuty i nagrania (to może potrwać kilka minut)…"))
+
+        def work():
+            import modul_music_pdf as mp
+            try:
+                self._mpdf_done.emit(mp.build(exe, name, data, progress=self._mpdf_step.emit), None)
+            except Exception as e:                      # błąd MuseScore albo pypdf – pokazany w oknie
+                self._mpdf_done.emit(None, str(e))
+        threading.Thread(target=work, daemon=True).start()
+
+    def _on_music_pdf(self, data, err):
+        path, sid, stem = getattr(self, '_mpdf_cel', (None, None, ""))
+        if err or not data or not path:
+            self.statusBar().clearMessage()
+            QMessageBox.warning(self, APP_NAME, _ui("Nie udało się utworzyć Music PDF.") + "\n" + (err or ""))
+            return
+        with open(path, 'wb') as f:
+            f.write(data)
+        import modul_music_pdf as mp
+        o = mp.info(data) or {}
+        glosy = ", ".join(g.get('nazwa', '') for g in o.get('glosy', [])) or _ui("tylko całość")
+        self.statusBar().showMessage(_ui("Zapisano Music PDF: ") + path, 10000)
+        if sid and QMessageBox.question(self, APP_NAME, _ui_t("Zapisano Music PDF.\nNagrania głosów: {g}\n\nDodać go też do plików tej pieśni?", g=glosy)) == QMessageBox.Yes:
+            self.db.add_attachment_bytes(sid, stem + " (Music PDF).pdf", data, _ui("Music PDF"))
+            self.pilot_invalidate()
+            self.refresh_media()
+
+    def _music_pdf_extract(self, sid, aid):
+        """Dołączony Music PDF: MusicXML z jego środka jako osobny plik pieśni (aranżacja z głosami także w telefonie)."""
+        row = self.db.attachment(aid)
+        if not row or not row['name'].lower().endswith('.pdf'):
+            return
+        import modul_music_pdf as mp
+        z = mp.read(bytes(row['data'] or b''))
+        mx = next((v for k, v in z.items() if k.lower().endswith(('.mxl', '.musicxml'))), None)
+        if not mx:
+            return
+        stem = os.path.splitext(row['name'])[0]
+        nid = self.db.add_attachment_bytes(sid, stem + ".mxl", mp.to_mxl(mp.from_mxl(mx)), _ui("z Music PDF"))
+        self.convert_in_background(nid)
+        self.statusBar().showMessage(_ui_t("Music PDF: dodano nuty MusicXML z jego środka ({n}).", n=stem + ".mxl"), 8000)
 
     def save_attachment(self):
         it = self.att_list.currentItem()

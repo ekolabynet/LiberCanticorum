@@ -2295,6 +2295,18 @@
   "MuseScore przygotowuje nuty na telefon (MusicXML, PDF, MIDI)…": "MuseScore inaandaa nota kwa simu (MusicXML, PDF, MIDI)…",
   "Pomiń": "Ruka",
   "Paczka ma też występy: {a}. Dodać je do zapisanych występów (Kalendarz)?\n\nWystępy o tej samej nazwie i dacie, które już są w bazie, zostaną pominięte.": "Kifurushi kina pia maonyesho: {a}. Uyaongeze kwenye maonyesho yaliyohifadhiwa (Kalenda)?\n\nMaonyesho yenye jina na tarehe ileile ambayo tayari yapo kwenye maktaba yataachwa.",
-  "\n\nDodane występy: {a} (Kalendarz).": "\n\nMaonyesho yaliyoongezwa: {a} (Kalenda)."
+  "\n\nDodane występy: {a} (Kalendarz).": "\n\nMaonyesho yaliyoongezwa: {a} (Kalenda).",
+  "Music PDF: ": "Music PDF: ",
+  "🎵 Utwórz Music PDF (nuty + MusicXML + MIDI + MP3 głosów)…": "🎵 Unda Music PDF (noti + MusicXML + MIDI + MP3 za sauti)…",
+  "Music PDF tworzy MuseScore – wskaż go w Ustawienia → MuseScore.": "Music PDF huundwa na MuseScore – iweke katika Mipangilio → MuseScore.",
+  "Zapisz Music PDF": "Hifadhi Music PDF",
+  "Music PDF: MuseScore przygotowuje nuty i nagrania (to może potrwać kilka minut)…": "Music PDF: MuseScore inaandaa noti na rekodi (inaweza kuchukua dakika chache)…",
+  "Nie udało się utworzyć Music PDF.": "Imeshindwa kuunda Music PDF.",
+  "tylko całość": "wimbo mzima tu",
+  "Zapisano Music PDF: ": "Music PDF imehifadhiwa: ",
+  "Zapisano Music PDF.\nNagrania głosów: {g}\n\nDodać go też do plików tej pieśni?": "Music PDF imehifadhiwa.\nRekodi za sauti: {g}\n\nIongeze pia kwenye faili za wimbo huu?",
+  "Music PDF": "Music PDF",
+  "z Music PDF": "kutoka Music PDF",
+  "Music PDF: dodano nuty MusicXML z jego środka ({n}).": "Music PDF: noti za MusicXML kutoka ndani yake zimeongezwa ({n})."
  }
 }

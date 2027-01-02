@@ -245,11 +245,17 @@ class PiesnActivity : BazaActivity() {
         if (a != null) m.menu.add(0, 1, 0, "Ustaw jako domyślną aranżację")
         m.menu.add(0, 2, 1, "Otwórz w innej aplikacji")
         if (p.file != Biblioteka(this).moje) m.menu.add(0, 3, 2, "Zapisz w telefonie (Pobrane)")
+        if (nazwa.lowercase().endsWith(".pdf")) m.menu.add(0, 4, 3, "Music PDF: wyjmij nuty MusicXML i nagrania")
         m.setOnMenuItemClickListener {
             when (it.itemId) {
                 1 -> { Aranzacje.wybierz(this, piesn.title, a); Toast.makeText(this, "„${a!!.nazwa}” – domyślna aranżacja.", Toast.LENGTH_SHORT).show(); recreate() }
                 2 -> otworzW(p, ref, nazwa)
                 3 -> doPobranych(p, ref, nazwa)
+                4 -> runCatching { Biblioteka(this).let { b -> b.zMusicPdf(b.plik(p, ref, "pdf"), nazwa, piesn.title) } }
+                    .onSuccess { n ->
+                        if (n == 0) Toast.makeText(this, "To zwykły PDF – nie ma w nim nut MusicXML ani nagrań.", Toast.LENGTH_LONG).show()
+                        else { Toast.makeText(this, "Dodano do Pobranych: $n pliki z Music PDF.", Toast.LENGTH_LONG).show(); recreate() }
+                    }.onFailure { e -> Toast.makeText(this, "Nie udało się: ${e.message}", Toast.LENGTH_LONG).show() }
             }
             true
         }

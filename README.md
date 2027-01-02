@@ -1,6 +1,6 @@
 <p align="center"><img src="program/ikony/liber_canticorum_128.png" width="128" alt="Liber Canticorum"></p>
 
-# Liber Canticorum 0.65.5
+# Liber Canticorum 0.65.6
 *Wolny śpiewnik liturgiczny dla muzyków, chórów i wspólnot Kościoła*  
 *A free liturgical songbook for musicians, choirs and Church communities*
 
@@ -189,6 +189,17 @@ Wygląd: jasny pergamin bez ozdobników, w prawym dolnym rogu inicjał „C” z
 (Ustawienia → „Wygląd: jasny pergamin” – można wyłączyć).
 
 ## Krok po kroku: nowe funkcje
+
+**Nowość w 0.65.6 (wersja rozwojowa) – Music PDF: nuty PDF z MusicXML, MIDI i nagraniami głosów w środku.**
+1. Na liście plików pieśni kliknij prawym przyciskiem plik MuseScore albo MusicXML i wybierz
+   **„🎵 Utwórz Music PDF (nuty + MusicXML + MIDI + MP3 głosów)…”**. Wskaż, gdzie zapisać plik.
+2. MuseScore przygotowuje nuty PDF, MusicXML, MIDI i nagranie MP3 całości. Gdy każdy głos ma własną pięciolinię
+   (osobne partie), powstaje też nagranie MP3 każdego głosu. Trwa to od kilkunastu sekund do kilku minut.
+3. Powstaje jeden plik PDF: każda przeglądarka pokazuje nuty (i zwykle listę plików w środku), a Liber Canticorum –
+   na komputerze i w telefonie (aplikacja 0.16.0) – wyjmuje z niego MusicXML, MIDI i nagrania.
+4. Program zapyta, czy dodać Music PDF także do plików pieśni.
+5. **Dołączenie Music PDF do pieśni** (przycisk dołączania plików) dodaje od razu nuty MusicXML z jego środka jako
+   osobny plik (.mxl) – aranżacja z głosami trafia też do paczek na telefon.
 
 **Nowość w 0.65.5 (wersja rozwojowa) – teksty liturgii dnia w paczkach na telefon.**
 - **📱 Paczka na telefon** i **📱 Cała baza na telefon** dołączają zapisane w programie teksty liturgii (Liturgia dnia →
@@ -626,7 +637,7 @@ Pole **„Słowa na dole”** włącza i wyłącza duże słowa bieżącej frazy
 Po rozpakowaniu w folderze są tylko programy do uruchamiania i ten folder `program`:
 
 ```
-LiberCanticorum_0.65.5/
+LiberCanticorum_0.65.6/
 ├── Liber Canticorum.bat       ← Windows (po 1. starcie obok pojawi się skrót z ikoną)
 ├── Liber Canticorum.desktop   ← Linux (ikona pojawi się po 1. starcie)
 ├── Liber Canticorum.command   ← macOS
