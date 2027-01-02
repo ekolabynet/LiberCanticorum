@@ -8,6 +8,16 @@ i nauki. Działa bez internetu.
 Kolejne wersje z GitHuba instalują się na poprzednią bez odinstalowywania (od budowania ze stałym kluczem, styczeń 2027).
 Odcisk klucza jest w podsumowaniu każdego budowania w zakładce Actions.
 
+## Wersja 0.16.1: bez przeszukiwania paczek w głównym wątku (poprawka wieszania)
+
+- **Utwory:** baza i paczki wczytują się w tle („Wczytuję bazę i paczki…”), okno od razu reaguje.
+- **Ekran startowy:** ulubione, pieśni na dzień liturgiczny i występy liczone w tle.
+- **Otwieranie pieśni** (z listy, ekranu startowego, występu) nie czyta już plików nut, żeby wybrać aranżację:
+  układ głosów jest w pamięci podręcznej – zapisany w tle przy pierwszym otwarciu nut.
+- **Aranżacje z innych paczek – na żądanie:** w oknie pieśni przycisk „Szukaj w innych paczkach (aranżacje,
+  teksty, pliki)”, w tle; wynik zostaje w pamięci podręcznej (okno pieśni, wybór aranżacji, dodawanie do występu).
+- **Dodawanie do występu** nie przeszukuje paczek – dołącza aranżacje znane z pamięci podręcznej.
+
 ## Wersja 0.16.0: Music PDF
 
 - **Music PDF** (tworzy program na komputerze 0.65.6): nuty PDF z MusicXML, MIDI i nagraniami MP3 głosów w środku.

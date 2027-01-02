@@ -36,14 +36,15 @@ object DoWystepu {
 
     /**
      * Pieśń [idx] z paczki [plik] do występu: wybór występu i części, zapis, okno zmiany występu.
-     * Dołączane są aranżacje z osobną pięciolinią dla każdego głosu (z innych paczek też) i wskazana [aranz].
+     * Dołączane są aranżacje z osobną pięciolinią dla każdego głosu (z innych paczek też – ze znanych już aranżacji,
+     * bez przeszukiwania paczek) i wskazana [aranz].
      */
     fun piesn(a: BazaActivity, plik: File, idx: Int, tytul: String, aranz: Aranzacje.A? = null) = wybierz(a) { w ->
         czesc(a, w.pozycje.lastOrNull()?.czesc) { cz ->
             val kol = MojeWystepy.CZESCI.indexOf(cz).let { if (it < 0) 999 else it }
             val gdzie = w.pozycje.indexOfFirst { (MojeWystepy.CZESCI.indexOf(it.czesc).let { k -> if (k < 0) 999 else k }) > kol }
             val q = MojeWystepy.Poz(cz, tytul, plik.name, idx)
-            val dolacz = runCatching { Aranzacje.wszystkie(a, plik, idx, tytul).filter { it.uklad == "rozdzielone" && it.plik != plik } }.getOrDefault(emptyList()) +
+            val dolacz = Aranzacje.zPamieci(a, tytul).orEmpty().filter { it.uklad == "rozdzielone" && it.plik != plik } +
                 listOfNotNull(aranz?.takeIf { it.plik != plik })
             dolacz.distinctBy { it.id }.forEach { q.aranzacje += it.id }
             aranz?.let { q.uwagi["aranzacja"] = it.nazwa }

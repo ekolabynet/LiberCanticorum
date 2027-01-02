@@ -70,6 +70,64 @@ class PiesnActivity : BazaActivity() {
             .onFailure { e -> MaterialAlertDialogBuilder(this).setTitle("Nie udało się dodać").setMessage(e.message).setPositiveButton("OK", null).show() }
     }
     private var grajacy: MaterialButton? = null
+    private lateinit var aranzW: LinearLayout
+    private var inneTekstW: LinearLayout? = null
+    private var innePlikiW: LinearLayout? = null
+    @Volatile private var szuka = false
+
+    private fun pokazAranzacje(lista: List<Aranzacje.A>) {
+        aranzW.removeAllViews()
+        aranzacje(aranzW, Aranzacje.porzadek(this, lista, piesn.title))
+    }
+
+    /** Na żądanie, w tle: aranżacje (z układem głosów), inne wersje tekstu i pliki z innych paczek. */
+    private fun szukajWInnych(b: MaterialButton) {
+        if (szuka) return
+        szuka = true
+        b.isEnabled = false; b.text = "Szukam w paczkach…"
+        val plik = paczka.file; val idx = piesn.index; val tyt = piesn.title
+        Thread {
+            val bib = Biblioteka(this)
+            val lista = runCatching { Aranzacje.wszystkie(this, plik, idx, tyt) }.getOrDefault(emptyList())
+            val klucz = Szukaj.fold(tyt).trim()
+            val otwarte = ArrayList<Paczka>()
+            val wersje = ArrayList<Triple<Paczka, String, Piesn>>()
+            for (f in bib.paczki().filter { it != plik && !it.name.startsWith("moj-wystep-") }) runCatching {
+                val p2 = Paczka(f)
+                val w = p2.songs.filter { Szukaj.fold(it.title).trim() == klucz }
+                if (w.isEmpty()) { p2.close(); return@runCatching }
+                otwarte += p2
+                w.forEach { wersje += Triple(p2, Aranzacje.zrodlo(p2, bib), it) }
+            }
+            runOnUiThread {
+                szuka = false
+                if (isFinishing || isDestroyed) { otwarte.forEach { runCatching { it.close() } }; return@runOnUiThread }
+                inne += otwarte
+                b.isEnabled = true; b.text = "🔄  Szukaj ponownie w innych paczkach"
+                pokazAranzacje(lista)
+                inneTekstW?.let { w ->
+                    w.removeAllViews()
+                    val zTekstem = wersje.filter { it.third.refren.isNotBlank() || it.third.zwrotki.isNotBlank() }
+                    if (zTekstem.isNotEmpty()) w.addView(rozwijana("Inne wersje tekstu (${zTekstem.size})", false) { r ->
+                        zTekstem.forEach { (_, zr, v) ->
+                            r.addView(przycisk("📝  $zr", "tekst") { _ ->
+                                MaterialAlertDialogBuilder(this).setTitle(v.title).setMessage(Teksty.plain(listOf(v.refren, v.zwrotki).filter { it.isNotBlank() }.joinToString("\n\n")))
+                                    .setPositiveButton("OK", null).show()
+                            })
+                        }
+                    })
+                }
+                innePlikiW?.let { w ->
+                    w.removeAllViews()
+                    val pliki = wersje.flatMap { (p2, zr, v) -> v.zalaczniki.map { Triple(p2, zr, it) } }
+                    if (pliki.isNotEmpty()) w.addView(rozwijana("Pliki z innych paczek (${pliki.size})", false) { r ->
+                        pliki.forEach { (p2, zr, z) -> r.addView(wierszPliku(p2, z.ref, z.nazwa, zr + (z.opis.ifBlank { null }?.let { " · $it" } ?: ""))) }
+                    })
+                }
+                Toast.makeText(this, "Znaleziono aranżacji: ${lista.size}, innych wersji: ${wersje.size}.", Toast.LENGTH_SHORT).show()
+            }
+        }.start()
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -104,14 +162,18 @@ class PiesnActivity : BazaActivity() {
         }
 
         // ---------- 1. Aranżacje (nuty MusicXML – format podstawowy) ----------
+        // bez przeszukiwania paczek przy otwarciu: ta wersja + aranżacje znalezione wcześniej (pamięć podręczna);
+        // szukanie w innych paczkach – na żądanie, w tle
+        val bib = Biblioteka(this)
         l.addView(blok("🎼 Aranżacje – nuty z głosami i akordami").also { k ->
-            val wnetrze = k.getChildAt(0) as LinearLayout
-            val czekaj = tekst("Szukam aranżacji w bazie, paczkach i pobranych…", MR.style.TextAppearance_Material3_BodyMedium, MR.attr.colorOnSurfaceVariant)
-            wnetrze.addView(czekaj)
-            Thread {
-                val lista = Aranzacje.porzadek(this, Aranzacje.wszystkie(this, paczka.file, piesn.index, piesn.title), piesn.title)
-                runOnUiThread { if (!isFinishing) { wnetrze.removeView(czekaj); aranzacje(wnetrze, lista) } }
-            }.start()
+            val w = k.getChildAt(0) as LinearLayout
+            aranzW = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+            w.addView(aranzW)
+            val znane = Aranzacje.zPamieci(this, piesn.title)
+            pokazAranzacje((Aranzacje.zPiesni(this, paczka, piesn.index, bib) + znane.orEmpty()).distinctBy { it.ref.sha256.ifBlank { it.id } })
+            w.addView(przycisk(if (znane == null) "🔎  Szukaj w innych paczkach (aranżacje, teksty, pliki)" else "🔄  Szukaj ponownie w innych paczkach", "obrys") { b ->
+                szukajWInnych(b)
+            }.apply { isAllCaps = false }, LinearLayout.LayoutParams(-1, -2))
         })
 
         // ---------- 2. Nuty PDF i odsłuch ----------
@@ -148,41 +210,24 @@ class PiesnActivity : BazaActivity() {
 
         // ---------- 4. Tekst ----------
         val slowa = Teksty.piesn(piesn)
-        val bib = Biblioteka(this)
-        val klucz = Szukaj.fold(piesn.title).trim()
-        val inneWersje = ArrayList<Triple<Paczka, String, Piesn>>()          // paczka, nazwa paczki, pieśń
-        for (f in bib.paczki().filter { it != paczka.file && !it.name.startsWith("moj-wystep-") }) runCatching {
-            val p2 = Paczka(f)
-            val wersje = p2.songs.filter { Szukaj.fold(it.title).trim() == klucz }
-            if (wersje.isEmpty()) { p2.close(); return@runCatching }
-            inne += p2
-            wersje.forEach { inneWersje += Triple(p2, Aranzacje.zrodlo(p2, bib), it) }
-        }
         l.addView(blok("📝 Tekst").also { k ->
             val w = k.getChildAt(0) as LinearLayout
             if (slowa.isNotEmpty()) w.addView(kartaTekstu(bloki("", slowa)))
             else w.addView(tekst("Ta wersja nie ma tekstu.", MR.style.TextAppearance_Material3_BodyMedium, MR.attr.colorOnSurfaceVariant))
-            val zTekstem = inneWersje.filter { it.third.refren.isNotBlank() || it.third.zwrotki.isNotBlank() }
-            if (zTekstem.isNotEmpty()) w.addView(rozwijana("Inne wersje tekstu (${zTekstem.size})", false) { r ->
-                zTekstem.forEach { (_, zr, v) ->
-                    r.addView(przycisk("📝  $zr", "tekst") { _ ->
-                        MaterialAlertDialogBuilder(this).setTitle(v.title).setMessage(Teksty.plain(listOf(v.refren, v.zwrotki).filter { it.isNotBlank() }.joinToString("\n\n")))
-                            .setPositiveButton("OK", null).show()
-                    })
-                }
-            })
+            inneTekstW = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+            w.addView(inneTekstW)
             if (piesn.uwagi.isNotBlank()) { w.addView(this.naglowek("Uwagi do pieśni")); w.addView(tekst(piesn.uwagi, MR.style.TextAppearance_Material3_BodyMedium, MR.attr.colorOnSurfaceVariant)) }
         })
 
         // ---------- 5. Pozostałe pliki ----------
-        val pliki = ArrayList<Triple<Paczka, String, org.libercanticorum.core.Zalacznik>>()
-        piesn.zalaczniki.forEach { pliki += Triple(paczka, "ta wersja", it) }
-        inneWersje.forEach { (p2, zr, v) -> v.zalaczniki.forEach { pliki += Triple(p2, zr, it) } }
-        if (pliki.isNotEmpty()) l.addView(blok("📎 Pliki").also { k ->
+        l.addView(blok("📎 Pliki").also { k ->
             val w = k.getChildAt(0) as LinearLayout
-            w.addView(rozwijana("Wszystkie pliki (${pliki.size})", pliki.size <= 4) { r ->
-                pliki.forEach { (p2, zr, z) -> r.addView(wierszPliku(p2, z.ref, z.nazwa, zr + (z.opis.ifBlank { null }?.let { " · $it" } ?: ""))) }
+            if (piesn.zalaczniki.isEmpty()) w.addView(tekst("Ta wersja nie ma plików.", MR.style.TextAppearance_Material3_BodyMedium, MR.attr.colorOnSurfaceVariant))
+            else w.addView(rozwijana("Pliki tej wersji (${piesn.zalaczniki.size})", piesn.zalaczniki.size <= 4) { r ->
+                piesn.zalaczniki.forEach { z -> r.addView(wierszPliku(paczka, z.ref, z.nazwa, "ta wersja" + (z.opis.ifBlank { null }?.let { " · $it" } ?: ""))) }
             })
+            innePlikiW = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+            w.addView(innePlikiW)
         })
 
         // ---------- 6. Szukaj i dodaj ----------
@@ -265,7 +310,7 @@ class PiesnActivity : BazaActivity() {
     /** Aranżacje: domyślna i ostatnio używane na wierzchu, pozostałe w rozwijanych listach wg źródła. */
     private fun aranzacje(w: LinearLayout, lista: List<Aranzacje.A>) {
         if (lista.isEmpty()) {
-            w.addView(tekst("Brak nut MusicXML tej pieśni. Nuty z MuseScore (.mscz) zamieni na MusicXML program na komputerze.",
+            w.addView(tekst("W tej wersji nie ma nut MusicXML. Inne aranżacje znajdziesz przyciskiem niżej; nuty z MuseScore (.mscz) zamieni na MusicXML program na komputerze.",
                 MR.style.TextAppearance_Material3_BodyMedium, MR.attr.colorOnSurfaceVariant)); return
         }
         val d = Aranzacje.domyslna(this, lista, piesn.title)
@@ -275,7 +320,7 @@ class PiesnActivity : BazaActivity() {
         pozostale.groupBy { it.zrodlo }.forEach { (zr, l2) ->
             w.addView(rozwijana("$zr (${l2.size})", false) { r -> l2.forEach { r.addView(kartaAranzacji(it, false)) } })
         }
-        if (lista.none { it.uklad == "rozdzielone" })
+        if (lista.none { it.uklad == "rozdzielone" } && lista.none { it.uklad == "?" })
             w.addView(tekst("Żadna aranżacja nie ma osobnej pięciolinii dla każdego głosu – głosy rozpoznane z kluczy.",
                 MR.style.TextAppearance_Material3_BodySmall, MR.attr.colorOnSurfaceVariant))
     }

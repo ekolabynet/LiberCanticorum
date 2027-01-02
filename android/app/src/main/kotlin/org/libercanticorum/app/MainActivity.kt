@@ -188,8 +188,23 @@ class MainActivity : BazaActivity() {
     private val miesiace = listOf("sty", "lut", "mar", "kwi", "maj", "cze", "lip", "sie", "wrz", "paź", "lis", "gru")
     private fun dzienMies(data: String) = runCatching { java.time.LocalDate.parse(data).let { "${it.dayOfMonth}\n${miesiace[it.monthValue - 1]}" } }.getOrNull()
 
-    /** Sekcje: ostatnio otwierane utwory, najbliższe występy, liturgia dnia, zestawy. */
+    private var skrotyNr = 0
+
+    /** Sekcje: dane (przeszukanie paczek: ulubione, pieśni na dzień, występy) w tle, potem widok – okno nie czeka. */
     private fun odswiezSkroty() {
+        val nr = ++skrotyNr
+        val ul = Ulubione.klucze(this)
+        val dz = org.libercanticorum.core.Liturgia.dzien(dzienLit)
+        Thread {
+            val znalezione = if (ul.isEmpty()) emptyList() else runCatching { znajdzPiesni(ul.toSet()).let { m -> ul.mapNotNull { m[it] } } }.getOrDefault(emptyList())
+            val propozycje = if (dz.kategoria.isBlank()) emptyList() else runCatching { piesniKategorii(dz.kategoria).take(15) }.getOrDefault(emptyList())
+            val w = runCatching { KalendarzActivity.wystepy(bib, this) }.getOrDefault(emptyList())
+            runOnUiThread { if (nr == skrotyNr && !isFinishing && !isDestroyed) budujSkroty(ul, znalezione, dz, propozycje, w) }
+        }.start()
+    }
+
+    private fun budujSkroty(ul: List<String>, znalezione: List<Triple<File, Int, String>>, dz: org.libercanticorum.core.Liturgia.Dzien,
+                            propozycje: List<Triple<File, Int, String>>, w: List<KalendarzActivity.Wyst>) {
         skroty.removeAllViews()
         // utwory
         val ost = Ostatnie.lista(this)
@@ -197,23 +212,18 @@ class MainActivity : BazaActivity() {
             miniatura(o.tytul, "nuty", R.drawable.fa_music, { ProbaActivity.piesn(this, File(o.paczka), o.piesn) }, { img -> miniaturaPdf(img, File(o.paczka), o.piesn) })
         }, "Otwarte pieśni pojawią się tutaj.")
         // ulubione – szybki wybór
-        val ul = Ulubione.klucze(this)
         if (ul.isNotEmpty()) {
-            val znalezione = znajdzPiesni(ul.toSet()).let { m -> ul.mapNotNull { m[it] } }
             sekcja("★ Ulubione", { startActivity(Intent(this, SzukajActivity::class.java).putExtra("paczka", (bib.baza() ?: bib.moje).absolutePath)
                 .putExtra("tryb", "teksty").putExtra("ulubione", true)) }, znalezione.take(20).map { (f, i, t) ->
                 miniatura(t, "ulubiona", R.drawable.fa_music, { ProbaActivity.piesn(this, f, i) }, { img -> miniaturaPdf(img, f, i) })
             })
         }
         // dzień liturgiczny (bez internetu) i pieśni pasujące do okresu
-        val dz = org.libercanticorum.core.Liturgia.dzien(dzienLit)
-        val propozycje = if (dz.kategoria.isBlank()) emptyList() else piesniKategorii(dz.kategoria).take(15)
         val kartaDnia = miniatura(DaneWystepu.opis(DaneWystepu.Dane(dzienLit.toString(), "", "")), dz.opis + " · teksty dnia i pieśni",
             R.drawable.fa_calendar_days, { LiturgiaActivity.otworz(this, dzienLit) }, naIkonie = dzienMies(dzienLit.toString()))
         sekcja("Dzień liturgiczny", { LiturgiaActivity.otworz(this, dzienLit) },
             listOf(kartaDnia) + propozycje.map { (f, i, t) -> miniatura(t, dz.kategoria, R.drawable.fa_music, { ProbaActivity.piesn(this, f, i) }, { img -> miniaturaPdf(img, f, i) }) })
         // występy
-        val w = runCatching { KalendarzActivity.wystepy(bib, this) }.getOrDefault(emptyList())
         val nadchodzace = w.filter { !it.minal }.take(10)
         sekcja("Najbliższe występy", { startActivity(Intent(this, KalendarzActivity::class.java)) }, nadchodzace.map { x ->
             miniatura(x.nazwa, listOf(x.opis, "${x.piesni} pieśni").filter { it.isNotBlank() }.joinToString(" · "), R.drawable.fa_calendar_days,

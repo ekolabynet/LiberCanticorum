@@ -123,12 +123,22 @@ class SzukajActivity : BazaActivity() {
         // baza (albo wskazana paczka), pobrane i – jeśli włączone – utwory z zaimportowanych paczek (inne wersje, aranżacje)
         val tylkoTa = intent.getBooleanExtra("tylko", false)
         val zPaczek = !tylkoTa && prefs.getBoolean("z_paczek", true)
-        val dodatkowe = if (zPaczek) bib.paczki().filterNot { it.name.startsWith("moj-wystep-") } else emptyList()
-        for (f in (listOf(File(path)) + dodatkowe + listOf(bib.moje)).distinct().filter { it.exists() }) {
-            runCatching { Paczka(f) }.onSuccess { p -> paczki += p; indeksy += p to Szukaj.Indeks(p.songs) }
-        }
-        if (paczki.isEmpty()) return toastFinish("Nie można otworzyć paczki.")
         title = when (tryb) { "nuty" -> "Nuty"; "proba" -> "Próba – odsłuch"; else -> "Utwory" }
+        supportActionBar?.subtitle = "Wczytuję bazę i paczki…"
+        // paczki wczytywane w tle – okno od razu reaguje; lista pojawia się po wczytaniu
+        Thread {
+            val dodatkowe = if (zPaczek) bib.paczki().filterNot { it.name.startsWith("moj-wystep-") } else emptyList()
+            val wczytane = ArrayList<Pair<Paczka, Szukaj.Indeks>>()
+            for (f in (listOf(File(path)) + dodatkowe + listOf(bib.moje)).distinct().filter { it.exists() }) {
+                runCatching { Paczka(f) }.onSuccess { p -> wczytane += p to Szukaj.Indeks(p.songs) }
+            }
+            runOnUiThread {
+                if (isFinishing || isDestroyed) { wczytane.forEach { runCatching { it.first.close() } }; return@runOnUiThread }
+                if (wczytane.isEmpty()) { toastFinish("Nie można otworzyć paczki."); return@runOnUiThread }
+                wczytane.forEach { (p, ix) -> paczki += p; indeksy += p to ix }
+                szukaj(zapytanie)
+            }
+        }.start()
         val pole = TextInputLayout(this).apply {
             hint = "Szukaj: tytuł albo słowa (bez polskich znaków też)"
             setStartIconDrawable(android.R.drawable.ic_menu_search)
@@ -180,7 +190,6 @@ class SzukajActivity : BazaActivity() {
         root.addView(legenda(), LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         root.addView(list, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
         setContentView(root)
-        szukaj("")
     }
 
     private fun szukaj(t: String) {

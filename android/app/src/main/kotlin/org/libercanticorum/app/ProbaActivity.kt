@@ -147,6 +147,10 @@ class ProbaActivity : BazaActivity() {
                     Biblioteka(this).plik(p, ref, nazwa.substringAfterLast('.', "bin")).readBytes()
                 }
             if (xmlTryb) xml = MusicXml.tekst(dane) else baza = Midi.czytaj(dane)
+            if (xmlTryb) intent.getStringExtra("sha")?.takeIf { it.isNotBlank() && Aranzacje.ukladZPamieci(this, null, Ref("", it, 0)) == "?" }?.let { sha ->
+                val tekstXml = xml
+                Thread { runCatching { Aranzacje.zapamietajUklad(this, sha, MusicXml.uklad(tekstXml)) } }.start()
+            }
         } catch (e: Exception) {
             toastFinish("Nie udało się otworzyć: ${e.message}"); return
         }

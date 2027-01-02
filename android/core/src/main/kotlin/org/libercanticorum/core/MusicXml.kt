@@ -61,7 +61,7 @@ object MusicXml {
         return if (glosy >= 2) "rozdzielone" else "jeden"
     }
 
-    fun opisUkladu(u: String) = when (u) { "rozdzielone" -> "1 głos na pięciolinię"; "polaczone" -> "głosy połączone"; else -> "jedna linia" }
+    fun opisUkladu(u: String) = when (u) { "rozdzielone" -> "1 głos na pięciolinię"; "polaczone" -> "głosy połączone"; "jeden" -> "jedna linia"; else -> "układ głosów jeszcze nieznany" }
 
     /** Czy w nutach są akordy (symbole harmonii) – wtedy domyślnie widok „melodia z akordami”. */
     fun maAkordy(xml: String): Boolean = xml.contains("<harmony")
