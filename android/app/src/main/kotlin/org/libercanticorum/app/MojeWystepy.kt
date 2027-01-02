@@ -24,7 +24,9 @@ object MojeWystepy {
         "zwroc" to "Na co zwrócić uwagę")
 
     class Poz(var czesc: String, var tytul: String, var plik: String?, var piesn: Int?,
-              val uwagi: MutableMap<String, Any?> = LinkedHashMap(), val dodatki: MutableMap<String, Any?> = LinkedHashMap())
+              val uwagi: MutableMap<String, Any?> = LinkedHashMap(), val dodatki: MutableMap<String, Any?> = LinkedHashMap(),
+              /** Dodatkowe aranżacje z innych paczek: „plik|pieśń|nazwa pliku nut”. */
+              val aranzacje: MutableList<String> = ArrayList())
 
     class Wyst(val id: String, var nazwa: String, var data: String, var godzina: String = "", var miejsce: String = "",
                var okres: String = "", var okazja: String = "", var rodzaj: String = "msza", var zrodlo: String = "",
@@ -62,7 +64,8 @@ object MojeWystepy {
             w.pozycje += Poz(q.optString("czesc"), q.optString("tytul"), q.optString("plik").ifBlank { null },
                 if (q.has("piesn") && !q.isNull("piesn")) q.getInt("piesn") else null,
                 LinkedHashMap((org.libercanticorum.core.Json.parse(q.optJSONObject("uwagi")?.toString() ?: "{}") as? Map<*, *>)?.obj() ?: emptyMap()),
-                LinkedHashMap((org.libercanticorum.core.Json.parse(q.optJSONObject("dodatki")?.toString() ?: "{}") as? Map<*, *>)?.obj() ?: emptyMap()))
+                LinkedHashMap((org.libercanticorum.core.Json.parse(q.optJSONObject("dodatki")?.toString() ?: "{}") as? Map<*, *>)?.obj() ?: emptyMap()),
+                q.optJSONArray("aranzacje")?.let { a2 -> (0 until a2.length()).map { a2.getString(it) }.toMutableList() } ?: ArrayList())
         }
         w
     }.getOrNull()
@@ -72,12 +75,17 @@ object MojeWystepy {
         val j = linkedMapOf<String, Any?>("id" to w.id, "nazwa" to w.nazwa, "data" to w.data, "godzina" to w.godzina,
             "miejsce" to w.miejsce, "okres" to w.okres, "okazja" to w.okazja, "rodzaj" to w.rodzaj, "zrodlo" to w.zrodlo,
             "pozycje" to w.pozycje.map { q -> linkedMapOf("czesc" to q.czesc, "tytul" to q.tytul, "plik" to q.plik, "piesn" to q.piesn,
-                "uwagi" to q.uwagi, "dodatki" to q.dodatki) })
+                "uwagi" to q.uwagi, "dodatki" to q.dodatki, "aranzacje" to q.aranzacje) })
         File(katalog(c), "${w.id}.json").writeText(Json.pisz(j))
         val bib = Biblioteka(c)
         val pozycje = w.pozycje.map { q ->
             val (f, idx) = odszukaj(bib, q)
-            WystepZapis.Poz(q.czesc, f, idx, q.uwagi.filterValues { it != null && it.toString().isNotBlank() }, q.dodatki)
+            val extra = q.aranzacje.mapNotNull { id ->
+                val cz = id.split('|'); if (cz.size < 3) return@mapNotNull null
+                val pf = File(bib.dir, cz[0]).takeIf { it.exists() } ?: return@mapNotNull null
+                Triple(pf, cz[1].toIntOrNull() ?: return@mapNotNull null, cz.drop(2).joinToString("|"))
+            }
+            WystepZapis.Poz(q.czesc, f, idx, q.uwagi.filterValues { it != null && it.toString().isNotBlank() }, q.dodatki, extra)
         }
         val dane = linkedMapOf<String, Any?>("nazwa" to w.nazwa, "data" to w.data, "rodzaj" to w.rodzaj, "godzina" to w.godzina,
             "miejsce" to w.miejsce, "okres" to w.okres, "okazja" to w.okazja)

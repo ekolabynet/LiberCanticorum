@@ -12,8 +12,8 @@ android {
         applicationId = "org.libercanticorum.app"
         minSdk = 26
         targetSdk = 34      // 35 wymusza rysowanie pod paskami systemu (Android 15) – na razie bez tego
-        versionCode = 19
-        versionName = "0.14.1"
+        versionCode = 20
+        versionName = "0.15.0"
     }
 
     // Stały klucz wersji testowej z GitHuba (ścieżka w LC_DEBUG_KEYSTORE), żeby kolejne wersje

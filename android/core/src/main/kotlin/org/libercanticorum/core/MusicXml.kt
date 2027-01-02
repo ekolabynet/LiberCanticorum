@@ -39,6 +39,30 @@ object MusicXml {
             ?: throw IllegalArgumentException("W pliku .mxl nie ma nut MusicXML.")
     }
 
+    /**
+     * Układ głosów: „rozdzielone” – każdy głos na własnej pięciolinii (pewne rozpoznanie S, A, T, B),
+     * „polaczone” – dwa głosy na jednej pięciolinii, „jeden” – jeden głos (melodia).
+     */
+    fun uklad(xml: String): String {
+        val czesci = Regex("<part\\s[^>]*>([\\s\\S]*?)</part>").findAll(xml).map { it.groupValues[1] }.toList()
+        var glosy = 0
+        for (c in czesci) {
+            val pary = HashMap<String, MutableSet<String>>()
+            Regex("<note[\\s>][\\s\\S]*?</note>").findAll(c).forEach { n ->
+                val t = n.value
+                if (!t.contains("<pitch>")) return@forEach
+                val v = Regex("<voice>\\s*([^<]+?)\\s*</voice>").find(t)?.groupValues?.get(1) ?: "1"
+                val s = Regex("<staff>\\s*([^<]+?)\\s*</staff>").find(t)?.groupValues?.get(1) ?: "1"
+                pary.getOrPut(s) { HashSet() } += v
+            }
+            if (pary.values.any { it.size > 1 }) return "polaczone"
+            glosy += pary.size
+        }
+        return if (glosy >= 2) "rozdzielone" else "jeden"
+    }
+
+    fun opisUkladu(u: String) = when (u) { "rozdzielone" -> "1 głos na pięciolinię"; "polaczone" -> "głosy połączone"; else -> "jedna linia" }
+
     /** Czy w nutach są akordy (symbole harmonii) – wtedy domyślnie widok „melodia z akordami”. */
     fun maAkordy(xml: String): Boolean = xml.contains("<harmony")
 

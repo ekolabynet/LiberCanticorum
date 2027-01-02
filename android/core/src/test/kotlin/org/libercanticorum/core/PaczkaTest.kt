@@ -424,3 +424,13 @@ class GlosAkordyTest {
         assertEquals(listOf("G", "C"), Akordy.zMidi(Midi.czytaj(z.zapisz(Midi.Ustaw()))).flatten().map { Akordy.nazwa(it.second) }.take(2))
     }
 }
+
+class UkladTest {
+    @Test fun ukladGlosow() {
+        val cztery = java.io.File("/tmp/vrv/test/rozdzielony4.musicxml").takeIf { it.exists() }?.readText()
+        val dwa = java.io.File("/tmp/vrv/test/czteroglos.musicxml").takeIf { it.exists() }?.readText()
+        if (cztery != null) assertEquals("rozdzielone", MusicXml.uklad(cztery))
+        if (dwa != null) assertEquals("polaczone", MusicXml.uklad(dwa))
+        assertEquals("jeden", MusicXml.uklad("""<score-partwise><part id="P1"><measure><note><pitch><step>C</step><octave>4</octave></pitch><voice>1</voice></note></measure></part></score-partwise>"""))
+    }
+}

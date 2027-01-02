@@ -34,12 +34,20 @@ object DoWystepu {
             .show()
     }
 
-    /** Pieśń [idx] z paczki [plik] do występu: wybór występu i części, zapis, okno zmiany występu. */
-    fun piesn(a: BazaActivity, plik: File, idx: Int, tytul: String) = wybierz(a) { w ->
+    /**
+     * Pieśń [idx] z paczki [plik] do występu: wybór występu i części, zapis, okno zmiany występu.
+     * Dołączane są aranżacje z osobną pięciolinią dla każdego głosu (z innych paczek też) i wskazana [aranz].
+     */
+    fun piesn(a: BazaActivity, plik: File, idx: Int, tytul: String, aranz: Aranzacje.A? = null) = wybierz(a) { w ->
         czesc(a, w.pozycje.lastOrNull()?.czesc) { cz ->
             val kol = MojeWystepy.CZESCI.indexOf(cz).let { if (it < 0) 999 else it }
             val gdzie = w.pozycje.indexOfFirst { (MojeWystepy.CZESCI.indexOf(it.czesc).let { k -> if (k < 0) 999 else k }) > kol }
-            w.pozycje.add(if (gdzie < 0) w.pozycje.size else gdzie, MojeWystepy.Poz(cz, tytul, plik.name, idx))
+            val q = MojeWystepy.Poz(cz, tytul, plik.name, idx)
+            val dolacz = runCatching { Aranzacje.wszystkie(a, plik, idx, tytul).filter { it.uklad == "rozdzielone" && it.plik != plik } }.getOrDefault(emptyList()) +
+                listOfNotNull(aranz?.takeIf { it.plik != plik })
+            dolacz.distinctBy { it.id }.forEach { q.aranzacje += it.id }
+            aranz?.let { q.uwagi["aranzacja"] = it.nazwa }
+            w.pozycje.add(if (gdzie < 0) w.pozycje.size else gdzie, q)
             zapiszIOtworz(a, w)
         }
     }

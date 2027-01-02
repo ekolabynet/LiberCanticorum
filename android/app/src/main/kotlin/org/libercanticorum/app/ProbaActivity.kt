@@ -56,6 +56,8 @@ class ProbaActivity : BazaActivity() {
     private var xmlTryb = false
     private var xml = ""
     private var klucz = ""
+    /** Klucz pliku nut (suma kontrolna): nazwy i podział głosów zapamiętane dla tego pliku, nie dla tytułu. */
+    private var kluczPliku = ""
     private var web: WebView? = null
     private lateinit var szuflady: DrawerLayout
     private lateinit var panelGlosy: LinearLayout
@@ -134,6 +136,7 @@ class ProbaActivity : BazaActivity() {
             "${intent.getIntExtra("zpoz", 0) + 1}/${intent.getIntExtra("zile", 0)}" + intent.getStringExtra("zczesc")?.ifBlank { null }?.let { " · $it" }.orEmpty()
         else nazwa
         klucz = Szukaj.fold(tytul.ifBlank { nazwa })
+        kluczPliku = (intent.getStringExtra("sha") ?: "").ifBlank { (intent.getStringExtra("paczka") ?: "") + "/" + (intent.getStringExtra("ref") ?: nazwa) }
         xmlTryb = intent.getStringExtra("typ") == "xml"
 
         try {
@@ -161,8 +164,13 @@ class ProbaActivity : BazaActivity() {
         petla = prefs.getBoolean("petla", false)
         skokN = prefs.getInt("skok", 4).coerceIn(1, 16)
         skala = prefs.getInt("skala", 45)
-        nazwy = HashMap(runCatching { JSONObject(prefs.getString("nazwy:$klucz", "{}") ?: "{}").let { j -> j.keys().asSequence().associate { it.toInt() to j.getString(it) } } }.getOrDefault(emptyMap()))
-        rozdziel = if (prefs.contains("roz:$klucz")) prefs.getBoolean("roz:$klucz", false) else null
+        nazwy = HashMap(runCatching { JSONObject(prefs.getString("nazwy:$kluczPliku", "{}") ?: "{}").let { j -> j.keys().asSequence().associate { it.toInt() to j.getString(it) } } }.getOrDefault(emptyMap()))
+        rozdziel = if (prefs.contains("roz:$kluczPliku")) prefs.getBoolean("roz:$kluczPliku", false) else null
+        if (xmlTryb) runCatching {
+            val p = intent.getStringExtra("paczka") ?: return@runCatching
+            Aranzacje.uzyta(this, Aranzacje.A(File(p), intent.getIntExtra("piesn", -1), tytul, nazwa,
+                Ref(intent.getStringExtra("ref") ?: "", intent.getStringExtra("sha") ?: "", 0), "", ""))
+        }
 
         // środek: nuty albo przyciski głosów
         val srodek: View = if (xmlTryb) WebView(this).apply {
@@ -421,7 +429,7 @@ class ProbaActivity : BazaActivity() {
         if (b != null && (b.doRozdzielenia() || rozdziel == true)) l.addView(MaterialSwitch(this).apply {
             text = "Rozdziel dwa głosy z jednej pięciolinii (dwudźwięki → dwa głosy)"
             isChecked = rozdziel ?: b.doRozdzielenia()
-            setOnCheckedChangeListener { _, c -> rozdziel = c; prefs.edit().putBoolean("roz:$klucz", c).apply(); glosnosc.clear(); przygotujGlosy(); zastosujZaraz() }
+            setOnCheckedChangeListener { _, c -> rozdziel = c; prefs.edit().putBoolean("roz:$kluczPliku", c).apply(); glosnosc.clear(); przygotujGlosy(); zastosujZaraz() }
         })
         l.addView(naglowek("Głośność i nazwy głosów"))
         m.glosy.forEach { g ->
@@ -609,9 +617,68 @@ class ProbaActivity : BazaActivity() {
             .setItems(opcje.map { it.first }.toTypedArray()) { _, i ->
                 val r = opcje[i].second
                 if (r == null) nazwy.remove(g.nr) else nazwy[g.nr] = r
-                prefs.edit().putString("nazwy:$klucz", JSONObject(nazwy.mapKeys { it.key.toString() } as Map<*, *>).toString()).apply()
+                zapiszNazwy()
                 budujGlosy(); zastosujZaraz()
             }.show()
+    }
+
+    private fun zapiszNazwy() =
+        prefs.edit().putString("nazwy:$kluczPliku", JSONObject(nazwy.mapKeys { it.key.toString() } as Map<*, *>).toString()).apply()
+
+    /** Zapomina nazwy i podział głosów tego pliku – głosy rozpoznane od nowa (SATB wg kluczy, „Akordy” na końcu). */
+    private fun rozpoznajOdNowa() {
+        prefs.edit().remove("nazwy:$kluczPliku").remove("roz:$kluczPliku").apply()
+        Toast.makeText(this, "Głosy rozpoznane od nowa.", Toast.LENGTH_SHORT).show()
+        recreate()
+    }
+
+    /** Nazwanie po kolei każdego głosu (S, A, T, B, Akordy…). */
+    private fun nazwijPoKolei(i: Int = 0) {
+        val lista = melodyczne()
+        if (lista.isEmpty()) { Toast.makeText(this, "Głosy jeszcze się wczytują.", Toast.LENGTH_SHORT).show(); return }
+        val g = lista.getOrNull(i) ?: run { zapiszNazwy(); budujGlosy(); zastosujZaraz(); return }
+        val opcje = listOf("Sopran" to "S", "Alt" to "A", "Tenor" to "T", "Bas" to "B", "Akordy (organy, fortepian)" to "K", "Inny (bez nazwy)" to "", "Jak w pliku" to null)
+        MaterialAlertDialogBuilder(this).setTitle("Głos ${i + 1} z ${lista.size}: ${g.nazwa}")
+            .setItems(opcje.map { it.first }.toTypedArray()) { _, k ->
+                val r = opcje[k].second
+                if (r == null) nazwy.remove(g.nr) else nazwy[g.nr] = r
+                nazwijPoKolei(i + 1)
+            }
+            .setNegativeButton("Zakończ") { _, _ -> zapiszNazwy(); budujGlosy(); zastosujZaraz() }
+            .show()
+    }
+
+    /** Wybór aranżacji tej pieśni (wszystkie wersje MusicXML: baza, paczki, pobrane, występy). */
+    private fun wyborAranzacji() {
+        val tyt = title.toString()
+        val plik = intent.getStringExtra("paczka")?.let { File(it) }
+        val idx = intent.getIntExtra("piesn", -1).takeIf { it >= 0 }
+        val czekaj = Toast.makeText(this, "Szukam aranżacji…", Toast.LENGTH_SHORT).also { it.show() }
+        Thread {
+            val lista = Aranzacje.porzadek(this, Aranzacje.wszystkie(this, plik, idx, tyt), tyt)
+            runOnUiThread {
+                czekaj.cancel()
+                if (isFinishing) return@runOnUiThread
+                if (lista.isEmpty()) { Toast.makeText(this, "Brak nut MusicXML tej pieśni.", Toast.LENGTH_LONG).show(); return@runOnUiThread }
+                val teraz = intent.getStringExtra("sha")
+                val d = Aranzacje.domyslna(this, lista, tyt)
+                val opisy = lista.map { a -> (if (a.ref.sha256 == teraz) "● " else "") + "MXL  ${a.nazwa}\n${a.opis}" + (if (a === d) " · domyślna" else "") }
+                MaterialAlertDialogBuilder(this).setTitle("Aranżacja")
+                    .setItems(opisy.toTypedArray()) { _, k -> otworzAranzacje(lista[k], true) }
+                    .setNegativeButton("Zamknij", null).show()
+            }
+        }.start()
+    }
+
+    /** Otwiera aranżację w tym oknie (ten sam występ i przełączanie ◀ ▶); głosy przydzielone i nazwane od nowa. */
+    private fun otworzAranzacje(a: Aranzacje.A, zapamietaj: Boolean) {
+        if (zapamietaj) Aranzacje.wybierz(this, title.toString(), a)
+        if (a.ref.sha256 == intent.getStringExtra("sha")) return
+        val i = Intent(intent).setClass(this, ProbaActivity::class.java).putExtra("typ", "xml")
+            .putExtra("zpaczka", intent.getStringExtra("zpaczka") ?: intent.getStringExtra("paczka"))
+            .putExtra("paczka", a.plik.absolutePath).putExtra("piesn", a.piesn).putExtra("ref", a.ref.plik)
+            .putExtra("sha", a.ref.sha256).putExtra("rozmiar", a.ref.rozmiar).putExtra("nazwa", a.nazwa)
+        startActivity(i); finish(); overridePendingTransition(0, 0)
     }
 
     private fun wybierzMoj(k: String) {
@@ -913,6 +980,9 @@ class ProbaActivity : BazaActivity() {
         menu.add(0, 2, 3, "Ustawienia")
         menu.add(0, 13, 4, "Okno pieśni (tekst, pliki)")
         menu.add(0, 14, 5, "Dodaj do występu…")
+        if (xmlTryb) menu.add(0, 17, 6, "Aranżacja…")
+        menu.add(0, 18, 7, "Ponownie rozpoznaj głosy")
+        menu.add(0, 19, 8, "Ponownie nazwij głosy")
         if (!xmlTryb && pdfRef != null) menu.add(0, 15, 6, "Nuty PDF w innej aplikacji")
         return true
     }
@@ -925,6 +995,9 @@ class ProbaActivity : BazaActivity() {
         13 -> { otworzOknoPiesni(); true }
         14 -> { indeksPiesni()?.let { DoWystepu.piesn(this, File(intent.getStringExtra("paczka")!!), it, title.toString()) }; true }
         15 -> { pdfWInnej(); true }
+        17 -> { wyborAranzacji(); true }
+        18 -> { rozpoznajOdNowa(); true }
+        19 -> { nazwijPoKolei(); true }
         16 -> { val u = Ulubione.przelacz(this, title.toString()); item.title = if (u) "★" else "☆"
                 Toast.makeText(this, if (u) "Dodano do ulubionych." else "Usunięto z ulubionych.", Toast.LENGTH_SHORT).show(); true }
         else -> super.onOptionsItemSelected(item)
@@ -948,6 +1021,11 @@ class ProbaActivity : BazaActivity() {
             Paczka(plik!!).use { p ->
                 val s = p.songs[idx!!]
                 l.addView(tekst(s.title, MR.style.TextAppearance_Material3_HeadlineSmall))
+                if (xmlTryb) {
+                    l.addView(naglowek("Aranżacja"))
+                    l.addView(przycisk("MXL  ${intent.getStringExtra("nazwa") ?: ""}  ▾", "tonalny") { wyborAranzacji() }.apply { isAllCaps = false })
+                    l.addView(tekst("Po wyborze głosy przydzielą się i nazwą od nowa.", MR.style.TextAppearance_Material3_BodySmall, MR.attr.colorOnSurfaceVariant))
+                }
                 listOf(s.kategoria, s.spiewnik, s.zrodlo, s.tagi).filter { it.isNotBlank() }.joinToString(" · ").takeIf { it.isNotBlank() }?.let {
                     l.addView(tekst(it, MR.style.TextAppearance_Material3_BodySmall, MR.attr.colorOnSurfaceVariant))
                 }
@@ -959,7 +1037,7 @@ class ProbaActivity : BazaActivity() {
                         l.addView(LinearLayout(this).apply {
                             gravity = Gravity.CENTER_VERTICAL
                             addView(tekst(z.nazwa + (z.opis.ifBlank { null }?.let { " – $it" } ?: ""), MR.style.TextAppearance_Material3_BodyMedium), LinearLayout.LayoutParams(0, -2, 1f))
-                            addView(przycisk("Otwórz", "tekst") { runCatching { Paczka(plik).use { pp -> otworzW(pp, z.ref, z.nazwa) } } })
+                            addView(przycisk("Otwórz w…", "tekst") { runCatching { Paczka(plik).use { pp -> otworzW(pp, z.ref, z.nazwa) } } }.apply { contentDescription = "Otwórz w innej aplikacji" })
                         })
                     }
                 }
@@ -1050,15 +1128,19 @@ class ProbaActivity : BazaActivity() {
                 val z = p.zestawy.getOrNull(zi) ?: return false
                 val poz = z.pozycje.getOrNull(i) ?: return false
                 val s = poz.piesn?.let { p.songs.getOrNull(it) } ?: return false
-                val x = s.musicxml().firstOrNull(); val m = s.midi().firstOrNull()
+                val x = Aranzacje.zWyboru(ctx, s.title) ?: Aranzacje.domyslna(ctx, Aranzacje.zPiesni(ctx, p, s.index), s.title)
+                val m = s.midi().firstOrNull()
                 val it = when {
-                    x != null -> Intent(ctx, ProbaActivity::class.java).putExtra("typ", "xml").putExtra("ref", x.second.plik)
-                        .putExtra("sha", x.second.sha256).putExtra("rozmiar", x.second.rozmiar).putExtra("nazwa", x.first).putExtra("piesn", s.index)
+                    x != null -> Intent(ctx, ProbaActivity::class.java).putExtra("typ", "xml").putExtra("ref", x.ref.plik)
+                        .putExtra("sha", x.ref.sha256).putExtra("rozmiar", x.ref.rozmiar).putExtra("nazwa", x.nazwa).putExtra("piesn", x.piesn)
+                        .putExtra("xpaczka", x.plik.absolutePath)
                     m != null -> Intent(ctx, ProbaActivity::class.java).putExtra("typ", "midi").putExtra("ref", m.second.plik)
                         .putExtra("sha", m.second.sha256).putExtra("rozmiar", m.second.rozmiar).putExtra("nazwa", m.first).putExtra("piesn", s.index)
                     else -> Intent(ctx, PiesnActivity::class.java).putExtra("piesn", s.index).putExtra("zestaw", zi).putExtra("poz", i)
                 }
-                ctx.startActivity(it.putExtra("paczka", plik.absolutePath).putExtra("tytul", s.title)
+                it.putExtra("paczka", plik.absolutePath).putExtra("zpaczka", plik.absolutePath)
+                it.getStringExtra("xpaczka")?.let { xp -> it.putExtra("paczka", xp) }
+                ctx.startActivity(it.putExtra("tytul", s.title)
                     .putExtra("zz", zi).putExtra("zpoz", i).putExtra("zile", z.pozycje.size).putExtra("zczesc", poz.czesc))
                 true
             }
@@ -1074,7 +1156,7 @@ class ProbaActivity : BazaActivity() {
         /** Sąsiednia pieśń zestawu (pomija same teksty); true – przełączono. */
         fun sasiednia(a: android.app.Activity, d: Int): Boolean {
             val zi = a.intent.getIntExtra("zz", -1); if (zi < 0) return false
-            val plik = File(a.intent.getStringExtra("paczka") ?: return false)
+            val plik = File(a.intent.getStringExtra("zpaczka") ?: a.intent.getStringExtra("paczka") ?: return false)
             val n = a.intent.getIntExtra("zile", 0)
             var j = a.intent.getIntExtra("zpoz", 0) + d
             while (j in 0 until n) { if (zZestawu(a, plik, zi, j)) { a.finish(); a.overridePendingTransition(0, 0); return true }; j += d }
@@ -1092,15 +1174,19 @@ class ProbaActivity : BazaActivity() {
             runCatching {
                 Paczka(plik).use { p ->
                     val s = p.songs.getOrNull(idx) ?: return
-                    val x = s.musicxml().firstOrNull(); val m = s.midi().firstOrNull()
+                    val x = Aranzacje.zWyboru(ctx, s.title) ?: Aranzacje.domyslna(ctx, Aranzacje.zPiesni(ctx, p, idx), s.title)
+                    val m = s.midi().firstOrNull()
                     val it = when {
-                        x != null -> Intent(ctx, ProbaActivity::class.java).putExtra("typ", "xml").putExtra("ref", x.second.plik)
-                            .putExtra("sha", x.second.sha256).putExtra("rozmiar", x.second.rozmiar).putExtra("nazwa", x.first)
+                        x != null -> Intent(ctx, ProbaActivity::class.java).putExtra("typ", "xml").putExtra("ref", x.ref.plik)
+                            .putExtra("sha", x.ref.sha256).putExtra("rozmiar", x.ref.rozmiar).putExtra("nazwa", x.nazwa)
+                            .putExtra("xpaczka", x.plik.absolutePath).putExtra("xpiesn", x.piesn)
                         m != null -> Intent(ctx, ProbaActivity::class.java).putExtra("typ", "midi").putExtra("ref", m.second.plik)
                             .putExtra("sha", m.second.sha256).putExtra("rozmiar", m.second.rozmiar).putExtra("nazwa", m.first)
                         else -> Intent(ctx, PiesnActivity::class.java)
                     }
-                    ctx.startActivity(it.putExtra("paczka", plik.absolutePath).putExtra("piesn", idx).putExtra("tytul", s.title))
+                    it.putExtra("paczka", plik.absolutePath).putExtra("piesn", idx)
+                    it.getStringExtra("xpaczka")?.let { xp -> it.putExtra("paczka", xp).putExtra("piesn", it.getIntExtra("xpiesn", idx)) }
+                    ctx.startActivity(it.putExtra("tytul", s.title))
                 }
             }.onFailure { e -> Toast.makeText(ctx, "Nie udało się otworzyć: ${e.message}", Toast.LENGTH_LONG).show() }
         }

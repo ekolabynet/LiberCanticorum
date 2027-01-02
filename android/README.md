@@ -8,6 +8,22 @@ i nauki. Działa bez internetu.
 Kolejne wersje z GitHuba instalują się na poprzednią bez odinstalowywania (od budowania ze stałym kluczem, styczeń 2027).
 Odcisk klucza jest w podsumowaniu każdego budowania w zakładce Actions.
 
+## Wersja 0.15.0: aranżacje, ponowne rozpoznanie głosów, pełne okno pieśni w blokach
+
+- **Nazwy i podział głosów zapamiętane dla pliku nut** (po sumie kontrolnej), a nie dla tytułu – stare nazwy
+  z innego pliku już się nie przenoszą.
+- **⋮ w oknie nut:** „Ponownie rozpoznaj głosy” (zapomina nazwy i podział tego pliku) i „Ponownie nazwij głosy”
+  (po kolei: Sopran, Alt, Tenor, Bas, Akordy).
+- **Aranżacje:** każda wersja nut MusicXML tej samej pieśni – z bazy, paczek, pobranych i występów; symbol **MXL**.
+  Domyślna: wybrana ręcznie, a bez wyboru – z osobną pięciolinią dla każdego głosu. Wybór w ⋮ „Aranżacja…”
+  i w zakładce Utwór; po wyborze głosy przydzielają się i nazywają od nowa.
+- **Do występu:** aranżacje z osobną pięciolinią dla każdego głosu (także z innych paczek) dołączają się
+  do pieśni same; przycisk „Do występu” przy aranżacji dołącza też ją i wpisuje jej nazwę w polu Aranżacja.
+- **Pełne okno pieśni w blokach:** Aranżacje (domyślna i ostatnio używane na wierzchu, reszta w rozwijanych
+  listach wg źródła), Nuty PDF i odsłuch, Na ten występ, Tekst (inne wersje w rozwijanej liście), Pliki,
+  Szukaj i dodaj. Zamiast „Otwórz” i „Do pobranych” – „⋮”: Ustaw jako domyślną, Otwórz w innej aplikacji,
+  Zapisz w telefonie (Pobrane).
+
 ## Wersja 0.14.1: głosy SATB i „Akordy”, domyślnie fortepian, powtórzenia „| x2”
 
 - **Rozpoznawanie głosów w nutach z połączonymi głosami:** głosy z pięciolinii wiolinowej to Sopran i Alt, z basowej –
@@ -297,7 +313,10 @@ APK: `android/app/build/outputs/apk/debug/app-debug.apk`.
    - tryb próby z dużymi przyciskami S / A / T / B / wszystkie.
 5. Nagrania (MP3 głosów i wykonań) z tempem i pętlą.
 6. W drugą stronę: układanie i poprawianie występów na telefonie, notatki, eksport do programu na komputerze.
-7. **Koło kwintowe:** okno z kołem kwintowym, akordami w wybranej tonacji (stopnie I–VII) i klawiaturą pokazującą dźwięki akordu.
-8. Prosty edytor melodii, z wpisywaniem jak w MuseScore (litery C D E F G A H, cyfry to długości) – zapis MusicXML do komputera.
-9. Opcjonalnie, w osobnej wersji: pobieranie paczek z prywatnego repozytorium GitHub albo z folderu Dysku Google.
+7. **Music PDF:** nuty PDF z załączonymi w środku MusicXML, MIDI i nagraniami MP3 głosów (osobno i razem) –
+   zwykła przeglądarka pokazuje nuty, Liber Canticorum odtwarza głosy; tworzy program na komputerze.
+8. Miniatury aranżacji w oknie pieśni.
+9. **Koło kwintowe:** okno z kołem kwintowym, akordami w wybranej tonacji (stopnie I–VII) i klawiaturą pokazującą dźwięki akordu.
+10. Prosty edytor melodii, z wpisywaniem jak w MuseScore (litery C D E F G A H, cyfry to długości) – zapis MusicXML do komputera.
+11. Opcjonalnie, w osobnej wersji: pobieranie paczek z prywatnego repozytorium GitHub albo z folderu Dysku Google.
    Tylko ta wersja będzie miała dostęp do internetu.

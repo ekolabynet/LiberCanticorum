@@ -103,123 +103,209 @@ class PiesnActivity : BazaActivity() {
             l.addView(c, LinearLayout.LayoutParams(-1, -2))
         }
 
+        // ---------- 1. Aranżacje (nuty MusicXML – format podstawowy) ----------
+        l.addView(blok("🎼 Aranżacje – nuty z głosami i akordami").also { k ->
+            val wnetrze = k.getChildAt(0) as LinearLayout
+            val czekaj = tekst("Szukam aranżacji w bazie, paczkach i pobranych…", MR.style.TextAppearance_Material3_BodyMedium, MR.attr.colorOnSurfaceVariant)
+            wnetrze.addView(czekaj)
+            Thread {
+                val lista = Aranzacje.porzadek(this, Aranzacje.wszystkie(this, paczka.file, piesn.index, piesn.title), piesn.title)
+                runOnUiThread { if (!isFinishing) { wnetrze.removeView(czekaj); aranzacje(wnetrze, lista) } }
+            }.start()
+        })
+
+        // ---------- 2. Nuty PDF i odsłuch ----------
         val nuty = piesn.nuty()
-        val xmle = piesn.musicxml()
-        naglowek("Nuty")
-        xmle.forEach { (nazwa, ref) ->
-            przycisk("🎼  Nuty z akordami i zwrotkami" + if (xmle.size > 1) " – $nazwa" else "", "wypelniony") { _ ->
-                ProbaActivity.nuty(this, paczka, nazwa, ref, piesn.title, piesn.index)
-            }
-        }
-        if (nuty.isEmpty() && xmle.isEmpty()) l.addView(tekst("W paczce nie ma nut tej pieśni.", MR.style.TextAppearance_Material3_BodyLarge, MR.attr.colorOnSurfaceVariant))
-        else if (nuty.isNotEmpty()) {
-            przycisk("📄  Nuty PDF na cały ekran" + if (nuty.size > 1) " (${nuty.size} pliki)" else "", if (xmle.isEmpty()) "wypelniony" else "tonalny") { _ ->
+        val midi = piesn.midi()
+        val nagrania = piesn.nagrania()
+        if (nuty.isNotEmpty() || midi.isNotEmpty() || nagrania.isNotEmpty()) l.addView(blok("📄 Nuty PDF i odsłuch").also { k ->
+            val w = k.getChildAt(0) as LinearLayout
+            if (nuty.isNotEmpty()) w.addView(przycisk("Nuty PDF na cały ekran" + if (nuty.size > 1) " (${nuty.size} pliki)" else "", "tonalny") { _ ->
                 val i = Intent(this, WystepActivity::class.java).putExtra("paczka", path)
                 val p = poz
                 if (p != null && zi >= 0) i.putExtra("zestaw", zi).putExtra("start", intent.getIntExtra("poz", 0))
                 else i.putExtra("piesn", piesn.index)
                 startActivity(i)
-            }
-        }
-
-        val midi = piesn.midi()
-        val nagrania = piesn.nagrania()
-        if (midi.isNotEmpty() || nagrania.isNotEmpty()) {
-            naglowek("Odsłuch")
-            midi.forEach { (nazwa, ref) -> przycisk("▶  🎹 $nazwa") { b -> graj(b, paczka, ref, nazwa) } }
-            nagrania.forEach { (nazwa, ref) -> przycisk("▶  🎧 $nazwa") { b -> graj(b, paczka, ref, nazwa) } }
-            if (xmle.isNotEmpty()) {                    // są nuty MusicXML – próba na nutach z kursorem
-                val (xn, xr) = xmle.first()
-                przycisk("🎚  Próba – nauka głosów na nutach", "wypelniony") { _ -> ProbaActivity.nuty(this, paczka, xn, xr, piesn.title, piesn.index) }
-            } else midi.forEach { (nazwa, ref) ->
-                przycisk("🎚  Próba – nauka głosów" + if (midi.size > 1) " ($nazwa)" else "", "wypelniony") { _ ->
+            }, LinearLayout.LayoutParams(-1, -2))
+            midi.forEach { (nazwa, ref) -> w.addView(przycisk("▶  🎹 $nazwa", "tekst") { b -> graj(b, paczka, ref, nazwa) }) }
+            nagrania.forEach { (nazwa, ref) -> w.addView(przycisk("▶  🎧 $nazwa", "tekst") { b -> graj(b, paczka, ref, nazwa) }) }
+            if (piesn.musicxml().isEmpty()) midi.forEach { (nazwa, ref) ->
+                w.addView(przycisk("🎚  Próba – nauka głosów" + if (midi.size > 1) " ($nazwa)" else "", "wypelniony") { _ ->
                     ProbaActivity.zPaczki(this, paczka, ref, nazwa, piesn.title, piesn.index)
-                }
+                }, LinearLayout.LayoutParams(-1, -2))
             }
+        })
+
+        // ---------- 3. Na ten występ ----------
+        poz?.let { p ->
+            if (p.opis().isNotBlank() || p.dzien != null || p.fragmenty.isNotEmpty()) l.addView(blok("📅 Na ten występ").also { k ->
+                val w = k.getChildAt(0) as LinearLayout
+                if (p.opis().isNotBlank()) w.addView(tekst(p.opis(), MR.style.TextAppearance_Material3_BodyLarge))
+                p.dzien?.let { d -> w.addView(this.naglowek("📜 Tekst dnia")); w.addView(kartaTekstu(bloki(d.tytul, Teksty.tekstDnia(d, piesn.title)))) }
+                p.fragmenty.forEach { f -> w.addView(this.naglowek(f.label())); w.addView(kartaTekstu(Teksty.plain(f.tekst))) }
+            })
         }
 
-        // materiały tej pieśni pobrane na telefonie (np. nuty z MuseScore) – gdy oglądamy pieśń z bazy
+        // ---------- 4. Tekst ----------
+        val slowa = Teksty.piesn(piesn)
         val bib = Biblioteka(this)
-        if (paczka.file != bib.moje && bib.moje.exists()) runCatching {
-            val m = Paczka(bib.moje)
-            moje = m
-            m.songs.filter { Szukaj.fold(it.title) == Szukaj.fold(piesn.title) }.forEach { ms ->
-                naglowek("📥 Pobrane na telefonie")
-                if (ms.nuty().isNotEmpty()) przycisk("🎼  Pobrane nuty na cały ekran") { _ ->
-                    startActivity(Intent(this, WystepActivity::class.java).putExtra("paczka", m.file.absolutePath).putExtra("piesn", ms.index))
-                }
-                ms.musicxml().forEach { (nazwa, ref) ->
-                    przycisk("🎼  Nuty z akordami – $nazwa", "wypelniony") { _ -> ProbaActivity.nuty(this, m, nazwa, ref, piesn.title, ms.index) }
-                }
-                ms.midi().forEach { (nazwa, ref) ->
-                    przycisk("▶  🎹 $nazwa") { b -> graj(b, m, ref, nazwa) }
-                    przycisk("🎚  Próba – nauka głosów ($nazwa)") { _ -> ProbaActivity.zPaczki(this, m, ref, nazwa, piesn.title, ms.index) }
-                }
-                ms.nagrania().forEach { (nazwa, ref) -> przycisk("▶  🎧 $nazwa") { b -> graj(b, m, ref, nazwa) } }
-                ms.zalaczniki.filter { it.ext in setOf("mscz", "mscx") }.forEach { z ->
-                    przycisk("↗  Otwórz „${z.nazwa}” w…", "obrys") { _ -> otworzW(m, z.ref, z.nazwa) }
-                }
-            }
-        }
-
-        // ta sama pieśń w innych paczkach: wersje tekstu, nuty, aranżacje – każdą można wziąć osobno
         val klucz = Szukaj.fold(piesn.title).trim()
-        for (f in bib.paczki().filter { it != paczka.file && it != bib.moje && !it.name.startsWith("moj-wystep-") }) runCatching {
+        val inneWersje = ArrayList<Triple<Paczka, String, Piesn>>()          // paczka, nazwa paczki, pieśń
+        for (f in bib.paczki().filter { it != paczka.file && !it.name.startsWith("moj-wystep-") }) runCatching {
             val p2 = Paczka(f)
             val wersje = p2.songs.filter { Szukaj.fold(it.title).trim() == klucz }
             if (wersje.isEmpty()) { p2.close(); return@runCatching }
             inne += p2
-            val nazwaP = p2.zestawy.firstOrNull()?.let { z -> z.nazwa + (z.data.ifBlank { null }?.let { " ($it)" } ?: "") } ?: (if (p2.rodzaj == "baza") "Baza" else "Paczka z ${p2.created.take(10)}")
-            wersje.forEach { v ->
-                naglowek("📦 Wersja z paczki: $nazwaP")
-                if (v.refren.isNotBlank() || v.zwrotki.isNotBlank()) przycisk("📝  Tekst tej wersji", "tekst") { _ ->
-                    MaterialAlertDialogBuilder(this).setTitle(v.title).setMessage(org.libercanticorum.core.Teksty.plain(listOf(v.refren, v.zwrotki).filter { it.isNotBlank() }.joinToString("\n\n")))
-                        .setPositiveButton("OK", null).show()
+            wersje.forEach { inneWersje += Triple(p2, Aranzacje.zrodlo(p2, bib), it) }
+        }
+        l.addView(blok("📝 Tekst").also { k ->
+            val w = k.getChildAt(0) as LinearLayout
+            if (slowa.isNotEmpty()) w.addView(kartaTekstu(bloki("", slowa)))
+            else w.addView(tekst("Ta wersja nie ma tekstu.", MR.style.TextAppearance_Material3_BodyMedium, MR.attr.colorOnSurfaceVariant))
+            val zTekstem = inneWersje.filter { it.third.refren.isNotBlank() || it.third.zwrotki.isNotBlank() }
+            if (zTekstem.isNotEmpty()) w.addView(rozwijana("Inne wersje tekstu (${zTekstem.size})", false) { r ->
+                zTekstem.forEach { (_, zr, v) ->
+                    r.addView(przycisk("📝  $zr", "tekst") { _ ->
+                        MaterialAlertDialogBuilder(this).setTitle(v.title).setMessage(Teksty.plain(listOf(v.refren, v.zwrotki).filter { it.isNotBlank() }.joinToString("\n\n")))
+                            .setPositiveButton("OK", null).show()
+                    })
                 }
-                v.musicxml().forEach { (n, r) -> przycisk("🎼  Nuty z akordami – $n", "tonalny") { _ -> ProbaActivity.nuty(this, p2, n, r, v.title, v.index) } }
-                v.midi().forEach { (n, r) -> przycisk("🎚  Próba – $n", "tekst") { _ -> ProbaActivity.zPaczki(this, p2, r, n, v.title, v.index) } }
-                v.zalaczniki.forEach { z ->
-                    wiersz(l, z.nazwa + (z.opis.ifBlank { null }?.let { " – $it" } ?: ""), listOf(
-                        "Otwórz" to { otworzW(p2, z.ref, z.nazwa) },
-                        "⤓ Do pobranych" to { doPobranych(p2, z.ref, z.nazwa) }))
-                }
-                przycisk("➕  Tę wersję do występu…", "obrys") { _ -> DoWystepu.piesn(this, f, v.index, v.title) }
-            }
-        }
+            })
+            if (piesn.uwagi.isNotBlank()) { w.addView(this.naglowek("Uwagi do pieśni")); w.addView(tekst(piesn.uwagi, MR.style.TextAppearance_Material3_BodyMedium, MR.attr.colorOnSurfaceVariant)) }
+        })
 
-        naglowek("Szukaj i dodaj")
-        przycisk("🔎  Szukaj nut w MuseScore", "obrys") { _ -> SzukajActivity.szukajWMuseScore(this, piesn.title) }
-        przycisk("📂  Dodaj plik z telefonu do tej pieśni…", "obrys") { _ -> wybierz.launch(arrayOf("*/*")) }
+        // ---------- 5. Pozostałe pliki ----------
+        val pliki = ArrayList<Triple<Paczka, String, org.libercanticorum.core.Zalacznik>>()
+        piesn.zalaczniki.forEach { pliki += Triple(paczka, "ta wersja", it) }
+        inneWersje.forEach { (p2, zr, v) -> v.zalaczniki.forEach { pliki += Triple(p2, zr, it) } }
+        if (pliki.isNotEmpty()) l.addView(blok("📎 Pliki").also { k ->
+            val w = k.getChildAt(0) as LinearLayout
+            w.addView(rozwijana("Wszystkie pliki (${pliki.size})", pliki.size <= 4) { r ->
+                pliki.forEach { (p2, zr, z) -> r.addView(wierszPliku(p2, z.ref, z.nazwa, zr + (z.opis.ifBlank { null }?.let { " · $it" } ?: ""))) }
+            })
+        })
 
-        poz?.let { p ->
-            if (p.opis().isNotBlank()) {
-                naglowek("Uwagi na ten występ")
-                l.addView(tekst(p.opis(), MR.style.TextAppearance_Material3_BodyLarge))
-            }
-            p.dzien?.let { d ->
-                naglowek("📜 Tekst dnia")
-                karta(bloki(d.tytul, Teksty.tekstDnia(d, piesn.title)), Ustawienia.tekst(this))
-            }
-            p.fragmenty.forEach { f ->
-                naglowek(f.label())
-                karta(Teksty.plain(f.tekst), Ustawienia.tekst(this))
-            }
-        }
-
-        val slowa = Teksty.piesn(piesn)
-        if (slowa.isNotEmpty()) {
-            naglowek("Tekst")
-            karta(bloki("", slowa), Ustawienia.tekst(this))
-        }
-        if (piesn.zalaczniki.isNotEmpty()) {
-            naglowek("Pliki – otwórz w innej aplikacji")
-            piesn.zalaczniki.forEach { z -> przycisk("↗  ${z.nazwa}", "tekst") { _ -> otworzW(paczka, z.ref, z.nazwa) } }
-        }
-        if (piesn.uwagi.isNotBlank()) {
-            naglowek("Uwagi do pieśni")
-            l.addView(tekst(piesn.uwagi, MR.style.TextAppearance_Material3_BodyMedium, MR.attr.colorOnSurfaceVariant))
-        }
+        // ---------- 6. Szukaj i dodaj ----------
+        l.addView(blok("🔎 Szukaj i dodaj").also { k ->
+            val w = k.getChildAt(0) as LinearLayout
+            w.addView(przycisk("Szukaj nut w MuseScore", "obrys") { _ -> SzukajActivity.szukajWMuseScore(this, piesn.title) }, LinearLayout.LayoutParams(-1, -2))
+            w.addView(przycisk("Dodaj plik z telefonu do tej pieśni…", "obrys") { _ -> wybierz.launch(arrayOf("*/*")) }, LinearLayout.LayoutParams(-1, -2))
+            w.addView(przycisk("➕  Dodaj pieśń do występu…", "tonalny") { _ -> DoWystepu.piesn(this, paczka.file, piesn.index, piesn.title) }, LinearLayout.LayoutParams(-1, -2))
+        })
         setContentView(ScrollView(this).apply { addView(l, ViewGroup.LayoutParams(-1, -2)) })
+    }
+
+    /** Jasny blok (karta z tytułem); treść – pierwsze dziecko karty (LinearLayout). */
+    private fun blok(tytul: String): MaterialCardView {
+        val c = MaterialCardView(this, null, MR.attr.materialCardViewFilledStyle)
+        val w = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(context, 14), dp(context, 10), dp(context, 14), dp(context, 12))
+            addView(tekst(tytul, MR.style.TextAppearance_Material3_TitleMedium))
+        }
+        c.addView(w)
+        c.layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(this@PiesnActivity, 12) }
+        return c
+    }
+
+    private fun kartaTekstu(t: CharSequence) = TextView(this).apply {
+        text = t; textSize = Ustawienia.tekst(this@PiesnActivity)
+        setTextColor(kolor(MR.attr.colorOnSurface)); setLineSpacing(0f, 1.1f); setTextIsSelectable(true)
+        setPadding(0, dp(context, 6), 0, dp(context, 6))
+    }
+
+    /** Rozwijana lista: nagłówek ▸/▾ i treść budowana przy pierwszym rozwinięciu. */
+    private fun rozwijana(tytul: String, otwarta: Boolean, buduj: (LinearLayout) -> Unit): LinearLayout {
+        val tresc = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; visibility = android.view.View.GONE }
+        var zbudowana = false
+        val n = przycisk("", "tekst") {}.apply { isAllCaps = false; gravity = android.view.Gravity.START or android.view.Gravity.CENTER_VERTICAL }
+        fun ustaw(o: Boolean) {
+            if (o && !zbudowana) { buduj(tresc); zbudowana = true }
+            tresc.visibility = if (o) android.view.View.VISIBLE else android.view.View.GONE
+            n.text = (if (o) "▾  " else "▸  ") + tytul
+        }
+        n.setOnClickListener { ustaw(tresc.visibility != android.view.View.VISIBLE) }
+        ustaw(otwarta)
+        return LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; addView(n, LinearLayout.LayoutParams(-1, -2)); addView(tresc) }
+    }
+
+    /** Plik: nazwa, skąd jest, i „⋮” z jasnymi akcjami. */
+    private fun wierszPliku(p: Paczka, ref: Ref, nazwa: String, opis: String) = LinearLayout(this).apply {
+        gravity = android.view.Gravity.CENTER_VERTICAL
+        addView(LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(tekst(nazwa, MR.style.TextAppearance_Material3_BodyMedium).apply { maxLines = 2 })
+            addView(tekst(opis, MR.style.TextAppearance_Material3_BodySmall, MR.attr.colorOnSurfaceVariant).apply { maxLines = 1 })
+        }, LinearLayout.LayoutParams(0, -2, 1f))
+        addView(przycisk("⋮", "tekst") { b -> menuPliku(b, p, ref, nazwa) })
+    }
+
+    private fun menuPliku(v: android.view.View, p: Paczka, ref: Ref, nazwa: String, a: Aranzacje.A? = null) {
+        val m = android.widget.PopupMenu(this, v)
+        if (a != null) m.menu.add(0, 1, 0, "Ustaw jako domyślną aranżację")
+        m.menu.add(0, 2, 1, "Otwórz w innej aplikacji")
+        if (p.file != Biblioteka(this).moje) m.menu.add(0, 3, 2, "Zapisz w telefonie (Pobrane)")
+        m.setOnMenuItemClickListener {
+            when (it.itemId) {
+                1 -> { Aranzacje.wybierz(this, piesn.title, a); Toast.makeText(this, "„${a!!.nazwa}” – domyślna aranżacja.", Toast.LENGTH_SHORT).show(); recreate() }
+                2 -> otworzW(p, ref, nazwa)
+                3 -> doPobranych(p, ref, nazwa)
+            }
+            true
+        }
+        m.show()
+    }
+
+    /** Aranżacje: domyślna i ostatnio używane na wierzchu, pozostałe w rozwijanych listach wg źródła. */
+    private fun aranzacje(w: LinearLayout, lista: List<Aranzacje.A>) {
+        if (lista.isEmpty()) {
+            w.addView(tekst("Brak nut MusicXML tej pieśni. Nuty z MuseScore (.mscz) zamieni na MusicXML program na komputerze.",
+                MR.style.TextAppearance_Material3_BodyMedium, MR.attr.colorOnSurfaceVariant)); return
+        }
+        val d = Aranzacje.domyslna(this, lista, piesn.title)
+        val naWierzchu = lista.take(3)
+        val pozostale = lista.drop(3)
+        naWierzchu.forEach { w.addView(kartaAranzacji(it, it === d)) }
+        pozostale.groupBy { it.zrodlo }.forEach { (zr, l2) ->
+            w.addView(rozwijana("$zr (${l2.size})", false) { r -> l2.forEach { r.addView(kartaAranzacji(it, false)) } })
+        }
+        if (lista.none { it.uklad == "rozdzielone" })
+            w.addView(tekst("Żadna aranżacja nie ma osobnej pięciolinii dla każdego głosu – głosy rozpoznane z kluczy.",
+                MR.style.TextAppearance_Material3_BodySmall, MR.attr.colorOnSurfaceVariant))
+    }
+
+    private fun kartaAranzacji(a: Aranzacje.A, domyslna: Boolean): android.view.View {
+        val c = MaterialCardView(this, null, MR.attr.materialCardViewOutlinedStyle)
+        val w = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(context, 12), dp(context, 8), dp(context, 4), dp(context, 8)) }
+        w.addView(LinearLayout(this).apply {
+            gravity = android.view.Gravity.CENTER_VERTICAL
+            addView(TextView(context).apply {
+                text = "MXL"; textSize = 11f; setTypeface(typeface, Typeface.BOLD)
+                setTextColor(kolor(MR.attr.colorOnPrimaryContainer)); setBackgroundColor(kolor(MR.attr.colorPrimaryContainer))
+                setPadding(dp(context, 6), dp(context, 2), dp(context, 6), dp(context, 2))
+            })
+            addView(LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL; setPadding(dp(context, 10), 0, 0, 0)
+                addView(tekst(a.nazwa + if (domyslna) "  ★ domyślna" else "", MR.style.TextAppearance_Material3_BodyLarge).apply { maxLines = 2 })
+                addView(tekst(a.opis, MR.style.TextAppearance_Material3_BodySmall, MR.attr.colorOnSurfaceVariant).apply { maxLines = 2 })
+            }, LinearLayout.LayoutParams(0, -2, 1f))
+        })
+        val p = if (a.plik == paczka.file) paczka else inne.firstOrNull { it.file == a.plik }
+        w.addView(LinearLayout(this).apply {
+            gravity = android.view.Gravity.END or android.view.Gravity.CENTER_VERTICAL
+            addView(przycisk("Nuty", "wypelniony") { _ ->
+                runCatching { Paczka(a.plik).use { pp -> ProbaActivity.nuty(this@PiesnActivity, pp, a.nazwa, a.ref, a.tytul, a.piesn) } }
+                    .onFailure { e -> Toast.makeText(this@PiesnActivity, "Nie udało się: ${e.message}", Toast.LENGTH_LONG).show() }
+            })
+            addView(przycisk("Do występu", "tonalny") { _ -> DoWystepu.piesn(this@PiesnActivity, paczka.file, piesn.index, piesn.title, a) })
+            addView(przycisk("⋮", "tekst") { b ->
+                if (p != null) menuPliku(b, p, a.ref, a.nazwa, a)
+                else runCatching { val pp = Paczka(a.plik); inne += pp; menuPliku(b, pp, a.ref, a.nazwa, a) }
+            })
+        })
+        c.addView(w)
+        c.layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(this@PiesnActivity, 8) }
+        return c
     }
 
     private fun bloki(tytul: String, b: List<Blok>): CharSequence {

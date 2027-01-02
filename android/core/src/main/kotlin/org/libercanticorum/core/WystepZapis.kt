@@ -17,7 +17,9 @@ object WystepZapis {
 
     /** Pozycja: część, pieśń ([zrodlo] + numer) albo sam tekst; uwagi (aranzacja, wykonawca, tonacja, uwagi, zwroc)
      *  i dodatki (dzien, fragmenty, fragment) – jak w programie na komputerze. */
-    class Poz(val czesc: String, val zrodlo: File?, val piesn: Int?, val uwagi: Map<String, Any?>, val dodatki: Map<String, Any?>)
+    class Poz(val czesc: String, val zrodlo: File?, val piesn: Int?, val uwagi: Map<String, Any?>, val dodatki: Map<String, Any?>,
+              /** Dodatkowe aranżacje (paczka, pieśń, nazwa pliku nut) – dołączane do plików tej pieśni. */
+              val aranzacje: List<Triple<File, Int, String>> = emptyList())
 
     fun zapisz(dest: File, program: String, dane: Map<String, Any?>, pozycje: List<Poz>, lokalny: Map<String, Any?>) {
         val tmp = File(dest.parentFile, dest.name + ".zapis")
@@ -42,16 +44,22 @@ object WystepZapis {
                     if (q.zrodlo != null && q.piesn != null) {
                         val p = paczki.getOrPut(q.zrodlo.absolutePath) { Paczka(q.zrodlo) }
                         if (style == null && p.style.isNotEmpty()) style = p.style
-                        val key = q.zrodlo.absolutePath to q.piesn
+                        val key = (q.zrodlo.absolutePath + q.aranzacje.joinToString("") { "|" + it.first.name + it.second + it.third }) to q.piesn
+                        fun zalaczniki(pp: Paczka, r: Map<String, Any?>, tylko: String?) = r["att"].list().mapNotNull { a0 ->
+                            val a = (a0 as? Map<*, *>)?.obj() ?: return@mapNotNull null
+                            val nazwa = a["nazwa"].text(300).ifBlank { "plik" }
+                            if (tylko != null && nazwa != tylko) return@mapNotNull null
+                            val glowny = kopiuj(pp, a, "pliki", nazwa) ?: return@mapNotNull null
+                            val poch = a["pochodne"].obj().mapNotNull { (k, v) -> kopiuj(pp, v, "pochodne", k.filter { it.isLetterOrDigit() }.take(10))?.let { k to it } }.toMap()
+                            a + glowny + (if (poch.isNotEmpty()) mapOf("pochodne" to poch) else emptyMap())
+                        }
                         idx = nowe[key] ?: p.surowePiesni.getOrNull(q.piesn)?.let { r ->
-                            val att = r["att"].list().mapNotNull { a0 ->
-                                val a = (a0 as? Map<*, *>)?.obj() ?: return@mapNotNull null
-                                val nazwa = a["nazwa"].text(300).ifBlank { "plik" }
-                                val glowny = kopiuj(p, a, "pliki", nazwa) ?: return@mapNotNull null
-                                val poch = a["pochodne"].obj().mapNotNull { (k, v) -> kopiuj(p, v, "pochodne", k.filter { it.isLetterOrDigit() }.take(10))?.let { k to it } }.toMap()
-                                a + glowny + (if (poch.isNotEmpty()) mapOf("pochodne" to poch) else emptyMap())
+                            val att = ArrayList(zalaczniki(p, r, null))
+                            for ((pf, pi, nazwa) in q.aranzacje) runCatching {
+                                val p2 = paczki.getOrPut(pf.absolutePath) { Paczka(pf) }
+                                p2.surowePiesni.getOrNull(pi)?.let { r2 -> att += zalaczniki(p2, r2, nazwa) }
                             }
-                            piesni += r + mapOf("att" to att)
+                            piesni += r + mapOf("att" to att.distinctBy { it["sha256"] ?: it })
                             (piesni.size - 1).also { nowe[key] = it }
                         }
                     }
