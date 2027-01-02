@@ -150,7 +150,7 @@ class ProbaActivity : BazaActivity() {
 
         intent.getStringExtra("paczka")?.let { p -> intent.getIntExtra("piesn", -1).takeIf { it >= 0 }?.let { Ostatnie.dodaj(this, File(p), it, tytul.ifBlank { nazwa }) } }
         moj = prefs.getString("moj", "") ?: ""
-        brzmienie = prefs.getString("brzmienie_kod", "") ?: ""
+        brzmienie = prefs.getString("brzmienie_kod", "b:0") ?: "b:0"      // domyślnie fortepian
         brzmienieMoje = prefs.getInt("brzmienie_moje", -1)
         metronom = prefs.getBoolean("metronom", false)
         transpozycja = prefs.getInt("t:$klucz", 0)
@@ -353,9 +353,19 @@ class ProbaActivity : BazaActivity() {
         }
         @JavascriptInterface fun midi(b64: String) {}
         @JavascriptInterface fun gest(g: String) = runOnUiThread { this@ProbaActivity.gest(g) }
+        /** Symbole akordów jako głos „Akordy”: [{od, do, nuty}] w ms – dołączane do MIDI głosów. */
+        @Volatile var akordy: List<Triple<Long, Long, List<Int>>> = emptyList()
+        @JavascriptInterface fun akordy(json: String) {
+            akordy = runCatching {
+                val a = org.json.JSONArray(json)
+                (0 until a.length()).map { a.getJSONObject(it) }.map { o ->
+                    val n = o.getJSONArray("nuty"); Triple(o.getLong("od"), o.getLong("do"), (0 until n.length()).map { n.getInt(it) })
+                }
+            }.getOrDefault(emptyList())
+        }
         @JavascriptInterface fun glosy(b64: String) {
             val dane = runCatching { Base64.decode(b64, Base64.DEFAULT) }.getOrNull() ?: return
-            val m = runCatching { Midi.czytaj(dane) }.getOrNull() ?: return
+            val m = runCatching { Midi.czytaj(dane).zAkordami(akordy) }.getOrNull() ?: return
             runOnUiThread {
                 baza = m
                 przygotujGlosy()
@@ -523,7 +533,7 @@ class ProbaActivity : BazaActivity() {
                 przyciskiPieciolinii(l)
             }
             else -> {                               // dyrygent: jeden głos albo SATB
-                val podp = mapOf("S" to "sopran", "A" to "alt", "T" to "tenor", "B" to "bas", "K" to "akomp.")
+                val podp = mapOf("S" to "sopran", "A" to "alt", "T" to "tenor", "B" to "bas", "K" to "akordy")
                 (melodyczne().map { Triple(if (rodzaj(it) == "K") "Ak" else etykieta(it), it.nr, podp[rodzaj(it)] ?: nazwa(it).take(10).lowercase()) } +
                     Triple("SATB", -1, "wszystkie")).forEach { (t, nr, pd) ->
                     l.addView(okragly(t, if (nr < 0) "Wszystkie głosy" else "Tylko ${midi?.glosy?.getOrNull(nr)?.let { nazwa(it) } ?: t}", dyrAktywny == nr, pd) {
@@ -562,8 +572,17 @@ class ProbaActivity : BazaActivity() {
         if (ak.isEmpty()) { t.text = "Nie udało się ułożyć akordów z tego pliku MIDI."; return }
         val pl = Ustawienia.polskieAkordy(this)
         val takty = ak.map { tk -> if (tk.isEmpty()) "%" else tk.joinToString(" ") { org.libercanticorum.core.Akordy.nazwa(it.second, transpozycja, pl) } }
-        t.text = "Akordy z głosów MIDI" + (if (transpozycja != 0) " (transpozycja ${MusicXml.opis(transpozycja)})" else "") + ":\n" +
-            takty.chunked(4).mapIndexed { i, w -> "%3d │ ".format(i * 4 + 1) + w.joinToString(" │ ") { it.padEnd(7) } }.joinToString("\n")
+        // wiersze po 4 takty; ten sam wiersz powtórzony zaraz po sobie – raz, z dopiskiem „| x2”
+        val wiersze = takty.chunked(4).map { w -> w.joinToString(" │ ") { it.padEnd(7) } }
+        val zwiniete = ArrayList<String>()
+        var i = 0
+        while (i < wiersze.size) {
+            var n = 1
+            while (i + n < wiersze.size && wiersze[i + n] == wiersze[i]) n++
+            zwiniete += "%3d │ ".format(i * 4 + 1) + wiersze[i] + if (n > 1) " | x$n" else ""
+            i += n
+        }
+        t.text = "Akordy z głosów MIDI" + (if (transpozycja != 0) " (transpozycja ${MusicXml.opis(transpozycja)})" else "") + ":\n" + zwiniete.joinToString("\n")
     }
 
     private fun zmienTryb(t: String) {
@@ -585,7 +604,7 @@ class ProbaActivity : BazaActivity() {
     }
 
     private fun zmienNazwe(g: Midi.Glos) {
-        val opcje = listOf("Sopran" to "S", "Alt" to "A", "Tenor" to "T", "Bas" to "B", "Akompaniament (organy, fortepian)" to "K", "Inny (bez nazwy)" to "", "Jak w pliku" to null)
+        val opcje = listOf("Sopran" to "S", "Alt" to "A", "Tenor" to "T", "Bas" to "B", "Akordy (organy, fortepian)" to "K", "Inny (bez nazwy)" to "", "Jak w pliku" to null)
         MaterialAlertDialogBuilder(this).setTitle("Głos: ${nazwa(g)}")
             .setItems(opcje.map { it.first }.toTypedArray()) { _, i ->
                 val r = opcje[i].second

@@ -123,10 +123,19 @@ function podzielone(d) {
       wyniki.push({p: np, nazwa: nazwa + " " + (i + 1), akomp: false, sp: null, zrodlo: p, nsp: sp});
     });
   });
-  // nazwy: 4 głosy (bez akompaniamentu) → Sopran, Alt, Tenor, Bas
+  // nazwy: zawsze SATB, gdy liczba się zgadza – głosy z klucza wiolinowego to S, A, z basowego T, B
   const spiew = wyniki.filter(x => !x.akomp);
-  if (spiew.length === 4) spiew.forEach((x, i) => x.nazwa = NAZWY4[i]);
-  wyniki.filter(x => x.akomp).forEach(x => x.nazwa = "Akompaniament (" + (x.nazwa || "organy") + ")");
+  const basowy = x => { const c = x.p.querySelector("clef > sign"); return c && c.textContent.trim() === "F"; };
+  const gorne = spiew.filter(x => !basowy(x)), dolne = spiew.filter(basowy);
+  if (spiew.length >= 2 && spiew.length <= 4 && gorne.length <= 2 && dolne.length <= 2) {
+    const g = gorne.length === 1 ? ["Sopran"] : ["Sopran", "Alt"];
+    const d = dolne.length === 1 ? ["Bas"] : ["Tenor", "Bas"];
+    gorne.forEach((x, i) => x.nazwa = g[i]); dolne.forEach((x, i) => x.nazwa = d[i]);
+    if (dolne.length === 0 && gorne.length === 2) { gorne[0].nazwa = "Sopran"; gorne[1].nazwa = "Alt"; }
+  } else if (spiew.length === 4) spiew.forEach((x, i) => x.nazwa = NAZWY4[i]);
+  // akompaniament w akordach – zawsze „Akordy”, jako najniższy (ostatni) głos
+  wyniki.filter(x => x.akomp).forEach(x => x.nazwa = "Akordy");
+  wyniki.sort((a, b) => (a.akomp ? 1 : 0) - (b.akomp ? 1 : 0));
   // zapis: nowa lista partii i partie w tej kolejności
   if (spis) [...spis.getElementsByTagName("score-part")].forEach(s => s.remove());
   [...spis ? spis.getElementsByTagName("part-group") : []].forEach(g => g.remove());
@@ -393,6 +402,47 @@ function rysuj() {
 /** MIDI z bieżącą transpozycją i widokiem – base64 do aplikacji. */
 function midi() { if (tk) LC.midi(tk.renderToMIDI()); }
 
+const KIND = {"major":[0,4,7],"minor":[0,3,7],"augmented":[0,4,8],"diminished":[0,3,6],"dominant":[0,4,7,10],
+  "major-seventh":[0,4,7,11],"minor-seventh":[0,3,7,10],"half-diminished":[0,3,6,10],"diminished-seventh":[0,3,6,9],
+  "suspended-fourth":[0,5,7],"suspended-second":[0,2,7],"major-sixth":[0,4,7,9],"minor-sixth":[0,3,7,9],"power":[0,7],
+  "dominant-ninth":[0,4,7,10,14],"major-ninth":[0,4,7,11,14],"minor-ninth":[0,3,7,10,14]};
+
+/** Symbole akordów z czasem (ćwierćnuty): z partii, która je ma, albo ułożone z czterogłosu (jedna linia). */
+function symboleAkordow() {
+  if (!dok) return [];
+  let partia = [...dok.getElementsByTagName("part")].find(p => p.getElementsByTagName("harmony").length);
+  if (!partia) {
+    if (xmlLinia === null) xmlLinia = linia(dok, true);
+    const d = parsuj(xmlLinia); partia = d && d.getElementsByTagName("part")[0];
+  }
+  if (!partia) return [];
+  const out = [];
+  let dziel = 1, t = 0, koniec = 0;
+  for (const takt of dzieci(partia, "measure")) {
+    let maks = t;
+    for (const el of takt.children) {
+      if (el.tagName === "attributes") { const d = tekstZ(el, "divisions"); if (d) dziel = parseFloat(d) || 1; }
+      else if (el.tagName === "backup") t -= (parseFloat(tekstZ(el, "duration")) || 0) / dziel;
+      else if (el.tagName === "forward") { t += (parseFloat(tekstZ(el, "duration")) || 0) / dziel; maks = Math.max(maks, t); }
+      else if (el.tagName === "harmony") {
+        const r = pierwsze(el, "root"); if (!r) continue;
+        const pr = (KROK[tekstZ(r, "root-step")] + (parseFloat(tekstZ(r, "root-alter")) || 0) + 12) % 12;
+        const b = pierwsze(el, "bass");
+        const bas = b ? (KROK[tekstZ(b, "bass-step")] + (parseFloat(tekstZ(b, "bass-alter")) || 0) + 12) % 12 : pr;
+        const off = (parseFloat(tekstZ(el, "offset")) || 0) / dziel;
+        out.push({q: t + off, pryma: pr, bas, iv: KIND[tekstZ(el, "kind")] || KIND.major});
+      } else if (el.tagName === "note") {
+        if (pierwsze(el, "grace") || pierwsze(el, "chord")) continue;
+        t += (parseFloat(tekstZ(el, "duration")) || 0) / dziel; maks = Math.max(maks, t);
+      }
+    }
+    t = maks; koniec = t;
+  }
+  out.sort((a, b) => a.q - b.q);
+  out.forEach((a, i) => a.doQ = i + 1 < out.length ? out[i + 1].q : koniec);
+  return out.filter(a => a.doQ > a.q);
+}
+
 /** MIDI głosów rozdzielonych wg zapisu (z bieżącą transpozycją) – do odsłuchu i kursora. */
 function midiGlosy() {
   if (!tk) return;
@@ -403,7 +453,24 @@ function midiGlosy() {
   if (xmlGlosy === null) xmlGlosy = dok ? podzielone(dok) : xmlCaly;
   tkM.setOptions({transpose: t === 0 ? "" : (t < 0 ? "-" : "") + INTERWAL[Math.abs(t)]});
   tkM.loadData(xmlGlosy);
-  LC.glosy(tkM.renderToMIDI());
+  const m = tkM.renderToMIDI();
+  // głos „Akordy” z symboli akordów (w ms – mapa czasów), gdy w nutach nie ma partii akompaniamentu
+  let akordy = [];
+  if (!nazwyGlosow.includes("Akordy")) {
+    let mapaT = [];
+    try { mapaT = tkM.renderToTimemap() || []; } catch (e) { mapaT = []; }
+    const pk = mapaT.filter(w => typeof w.qstamp === "number" && typeof w.tstamp === "number").map(w => [w.qstamp, w.tstamp]);
+    const naMs = q => {
+      if (!pk.length) return q * 500;
+      let a = pk[0];
+      for (const b of pk) { if (b[0] >= q) return b[0] === a[0] ? b[1] : a[1] + (b[1] - a[1]) * (q - a[0]) / (b[0] - a[0]); a = b; }
+      const z = pk[pk.length - 1]; return z[1] + (q - z[0]) * 500;
+    };
+    akordy = symboleAkordow().map(a => ({od: Math.round(naMs(a.q)), do: Math.round(naMs(a.doQ)),
+      nuty: [36 + ((a.bas + t + 24) % 12)].concat(a.iv.map(i => 48 + ((a.pryma + t + 24) % 12) + i))}));
+  }
+  LC.akordy(JSON.stringify(akordy));
+  LC.glosy(m);
 }
 
 /** Takty i repetycje w ms (tempo z pliku): {miary: [...], repetycje: [...]} – do skoków w odtwarzaczu. */

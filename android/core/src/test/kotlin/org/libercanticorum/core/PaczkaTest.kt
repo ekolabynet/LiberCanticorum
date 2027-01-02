@@ -407,3 +407,20 @@ class LiturgiaTest {
         assertEquals("B", Liturgia.dzien(java.time.LocalDate.of(2027, 1, 2)).rokNiedzielny)          // rok liturgiczny 2027 – B (jak w programie)
     }
 }
+
+class GlosAkordyTest {
+    @Test fun sciezkaAkordow() {
+        val ev = ArrayList<Byte>()
+        repeat(4) { ev.addAll(listOf(0, 0x90.toByte(), 67, 80, 0x83.toByte(), 0x60, 0x80.toByte(), 67, 0)) }
+        ev.addAll(listOf(0, 0xFF.toByte(), 0x2F, 0))
+        val tr = "MTrk".toByteArray() + java.nio.ByteBuffer.allocate(4).putInt(ev.size).array() + ev.toByteArray()
+        val m = Midi.czytaj("MThd".toByteArray() + byteArrayOf(0, 0, 0, 6, 0, 0, 0, 1, 1, 0xE0.toByte()) + tr)
+        val z = m.zAkordami(listOf(Triple(0L, 1000L, listOf(43, 55, 59, 62)), Triple(1000L, 2000L, listOf(36, 48, 52, 55))))
+        val r = Midi.czytaj(z.zapisz(Midi.Ustaw()))
+        assertEquals(2, r.glosy.size)
+        assertEquals("Akordy", r.glosy.last().nazwa)
+        assertEquals("K", r.glosy.last().rodzaj)
+        assertEquals(8, r.glosy.last().nut)
+        assertEquals(listOf("G", "C"), Akordy.zMidi(Midi.czytaj(z.zapisz(Midi.Ustaw()))).flatten().map { Akordy.nazwa(it.second) }.take(2))
+    }
+}

@@ -204,6 +204,31 @@ class Midi private constructor(val format: Int, val division: Int, private val t
         return Midi(1, division, sciezki)
     }
 
+    /**
+     * Ten sam plik z dodatkowym, ostatnim głosem „Akordy” (z symboli akordów): (od ms, do ms, wysokości MIDI).
+     * Czas w ms przeliczany według tempa z początku pliku.
+     */
+    fun zAkordami(akordy: List<Triple<Long, Long, List<Int>>>): Midi {
+        if (akordy.isEmpty() || division <= 0) return this
+        val tempo = tracks.asSequence().flatten().firstOrNull { it.b.size >= 6 && it.b[0] == 0xFF.toByte() && it.b[1] == 0x51.toByte() }
+            ?.let { ((it.b[3].toInt() and 0xFF) shl 16) or ((it.b[4].toInt() and 0xFF) shl 8) or (it.b[5].toInt() and 0xFF) } ?: 500000
+        fun tik(ms: Long) = ms * 1000L * division / tempo
+        val zd = ArrayList<Pair<Long, ByteArray>>()
+        for ((od, doMs, nuty) in akordy) {
+            val a = tik(od); val b = tik(doMs).coerceAtLeast(a + 1)
+            nuty.filter { it in 0..127 }.distinct().forEach { n ->
+                zd += a to byteArrayOf(0x90.toByte(), n.toByte(), 64)
+                zd += b to byteArrayOf(0x80.toByte(), n.toByte(), 0)
+            }
+        }
+        zd.sortWith(compareBy<Pair<Long, ByteArray>> { it.first }.thenBy { if ((it.second[0].toInt() and 0xF0) == 0x80) 0 else 1 })
+        val sc = ArrayList<Zd>()
+        sc += Zd(0, byteArrayOf(0xFF.toByte(), 3, 6) + "Akordy".toByteArray())
+        var poprz = 0L
+        for ((t, b) in zd) { sc += Zd(t - poprz, b); poprz = t }
+        return Midi(1, division, tracks + listOf(sc))
+    }
+
     /** Początki taktów w ms (tempo i metrum z początku pliku) – do skoków o takty w odtwarzaczu. */
     fun miaryMs(): List<Long> {
         if (division <= 0) return emptyList()
@@ -317,7 +342,7 @@ class Midi private constructor(val format: Int, val division: Int, private val t
 
     companion object {
         const val LIMIT = 8 * 1024 * 1024
-        val NAZWY = mapOf("S" to "Sopran", "A" to "Alt", "T" to "Tenor", "B" to "Bas", "K" to "Akompaniament")
+        val NAZWY = mapOf("S" to "Sopran", "A" to "Alt", "T" to "Tenor", "B" to "Bas", "K" to "Akordy")
 
         /** Brzmienia General MIDI (numer programu od 0) – wbudowane w telefon. */
         val BRZMIENIA = listOf(
@@ -337,7 +362,7 @@ class Midi private constructor(val format: Int, val division: Int, private val t
         fun rodzajZNazwy(n: String): String {
             val f = Szukaj.fold(n).trim()
             return when {
-                Regex("(organ|organy|piano|fortepian|akomp|accomp|keyboard|klawisz|harmonium|fisharmon|^pf\\b|^org\\b)").containsMatchIn(f) -> "K"
+                Regex("(akord|organ|organy|piano|fortepian|akomp|accomp|keyboard|klawisz|harmonium|fisharmon|^pf\\b|^org\\b)").containsMatchIn(f) -> "K"
                 Regex("^(s|s\\d|sopr|sopran|soprano|soprani|cantus|discant)").containsMatchIn(f) -> "S"
                 Regex("^(a|a\\d|alt|alto|alti|contralto)\\b").containsMatchIn(f) -> "A"
                 Regex("^(t|t\\d|ten|tenor|tenore|tenori)\\b").containsMatchIn(f) -> "T"

@@ -8,6 +8,15 @@ i nauki. Działa bez internetu.
 Kolejne wersje z GitHuba instalują się na poprzednią bez odinstalowywania (od budowania ze stałym kluczem, styczeń 2027).
 Odcisk klucza jest w podsumowaniu każdego budowania w zakładce Actions.
 
+## Wersja 0.14.1: głosy SATB i „Akordy”, domyślnie fortepian, powtórzenia „| x2”
+
+- **Rozpoznawanie głosów w nutach z połączonymi głosami:** głosy z pięciolinii wiolinowej to Sopran i Alt, z basowej –
+  Tenor i Bas (3 głosy: S, A, B; 2: S, A); gdy liczba wyraźnie się nie zgadza – nazwy z pliku.
+- **„Akordy” – zawsze najniższy (ostatni) głos:** partia akompaniamentu w akordach, a gdy jej nie ma – głos z symboli
+  akordów z nut albo ułożonych z czterogłosu (z transpozycją). Dyrygent: przycisk „Ak” z podpisem „akordy”.
+- **Domyślne brzmienie: fortepian** (zmiana w ⚙, zapamiętana).
+- **Tabela akordów (samo MIDI):** powtórzony zaraz po sobie wiersz taktów – raz, z dopiskiem „| x2”.
+
 ## Wersja 0.14.0: okno dnia liturgicznego, wersje z paczek, zakładka Utwór, pełny ekran i przesunięcia
 
 - **Dzień liturgiczny** (karta na ekranie startowym): osobne okno z ◀ ▶ i wyborem dnia – okres, rok, kolor,
@@ -288,6 +297,7 @@ APK: `android/app/build/outputs/apk/debug/app-debug.apk`.
    - tryb próby z dużymi przyciskami S / A / T / B / wszystkie.
 5. Nagrania (MP3 głosów i wykonań) z tempem i pętlą.
 6. W drugą stronę: układanie i poprawianie występów na telefonie, notatki, eksport do programu na komputerze.
-7. Prosty edytor melodii, z wpisywaniem jak w MuseScore (litery C D E F G A H, cyfry to długości) – zapis MusicXML do komputera.
-8. Opcjonalnie, w osobnej wersji: pobieranie paczek z prywatnego repozytorium GitHub albo z folderu Dysku Google.
+7. **Koło kwintowe:** okno z kołem kwintowym, akordami w wybranej tonacji (stopnie I–VII) i klawiaturą pokazującą dźwięki akordu.
+8. Prosty edytor melodii, z wpisywaniem jak w MuseScore (litery C D E F G A H, cyfry to długości) – zapis MusicXML do komputera.
+9. Opcjonalnie, w osobnej wersji: pobieranie paczek z prywatnego repozytorium GitHub albo z folderu Dysku Google.
    Tylko ta wersja będzie miała dostęp do internetu.
